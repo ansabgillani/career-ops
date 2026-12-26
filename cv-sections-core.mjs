@@ -135,6 +135,8 @@ const PATTERNS = {
     awards: new RegExp(String.raw`<!--\s+AWARDS\s+-->[\s\S]*?` + HTML_BOUNDARY),
     skills: new RegExp(String.raw`<!--\s+SKILLS\s+-->[\s\S]*?` + HTML_END_SENTINEL),
     interests: new RegExp(String.raw`<!--\s+INTERESTS\s+-->[\s\S]*?` + HTML_BOUNDARY),
+    // local patch 2026-12-10: spoken-languages section (build-cv-html.mjs withSpokenLanguages)
+    languages: new RegExp(String.raw`<!--\s+LANGUAGES\s+-->[\s\S]*?` + HTML_END_SENTINEL),
   },
   tex: {
     // The LaTeX banner is `%%%%  Experience  %%%%` — mixed case, and not the
@@ -147,7 +149,7 @@ const PATTERNS = {
   },
 };
 
-export const OPTIONAL_SECTIONS = ['summary', 'competencies', 'experience', 'projects', 'education', 'certifications', 'awards', 'interests', 'skills'];
+export const OPTIONAL_SECTIONS = ['summary', 'competencies', 'experience', 'projects', 'education', 'certifications', 'awards', 'interests', 'skills', 'languages'];
 
 // Sections whose payload value is text rather than a list of entries.
 const TEXT_SECTIONS = new Set(['summary']);

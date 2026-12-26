@@ -12,7 +12,9 @@
  * @typedef {{id: string, kind: "entry"|"tag"|"text", label: string, start: number, end: number, bullets: Bullet[]}} Item
  * @typedef {{id: string, title: string, kind: SectionKind, start: number, end: number, items: Item[]}} Section
  * @typedef {"summary"|"competencies"|"experience"|"projects"|"education"|"skills"|"other"} SectionKind
- * @typedef {{html: string, sections: Section[]}} BlockTree
+ * @typedef {{id: string, kind: TitleKind, context: string, inner: [number, number], text: string}} Title
+ * @typedef {"headline"|"section"|"role"|"project"|"education"} TitleKind
+ * @typedef {{html: string, sections: Section[], titles: Title[]}} BlockTree
  */
 
 const ENTRY_CLASSES = ["job", "project", "edu-item", "cert-item", "award-item", "skill-item"];
@@ -101,6 +103,39 @@ function sectionKind(body) {
   return "other";
 }
 
+const TITLE_CLASSES = [
+  ["header-title", "headline"],
+  ["section-title", "section"],
+  ["job-role", "role"],
+  ["project-title", "project"],
+  ["edu-title", "education"],
+];
+
+/**
+ * Editable titles: the leading text of each title element, before any child
+ * tag (an edu-title carries its school in a nested span), trimmed. Ids follow
+ * document order within a kind, so they survive any text edit.
+ *
+ * @param {string} html
+ * @param {Section[]} sections
+ * @returns {Title[]}
+ */
+function titlesIn(html, sections) {
+  const out = [];
+  for (const [cls, kind] of TITLE_CLASSES) {
+    elementsWithClass(html, 0, html.length, "div", cls).forEach((el, k) => {
+      const lead = html.slice(el.open, el.end).split("<")[0];
+      const text = htmlText(lead);
+      if (!text) return;
+      const from = el.open + lead.search(/\S/);
+      const to = el.open + lead.trimEnd().length;
+      const owner = sections.flatMap((s) => s.items).find((i) => i.start <= el.start && el.end <= i.end);
+      out.push({ id: `t-${kind}${k}`, kind, context: kind === "role" ? owner?.label ?? "" : "", inner: [from, to], text });
+    });
+  }
+  return out.sort((a, b) => a.inner[0] - b.inner[0]);
+}
+
 /**
  * @param {string} html
  * @returns {BlockTree}
@@ -134,13 +169,13 @@ export function parseBlocks(html) {
     }
     return { id, title, kind, start: el.start, end: el.end, items };
   });
-  return { html, sections };
+  return { html, sections, titles: titlesIn(html, sections) };
 }
 
 /**
  * The visible state of each block. Absent ids keep their source order and text.
  *
- * @typedef {{hidden: Set<string>, order: Record<string, string[]>, text: Record<string, string>}} BlockView
+ * @typedef {{hidden: Set<string>, order: Record<string, string[]>, text: Record<string, string>, titles?: Record<string, string>}} BlockView
  */
 
 /** @template {{id: string}} T @param {T[]} children @param {string[] | undefined} order @returns {T[]} */
@@ -151,18 +186,18 @@ export function arrange(children, order) {
   return [...picked, ...children.filter((c) => !order.includes(c.id))];
 }
 
-function renderRange(html, start, end, children, ordered, hidden, renderChild) {
+function renderRange(cut, start, end, children, ordered, hidden, renderChild) {
   const slots = [...children].sort((a, b) => a.start - b.start);
-  if (!slots.length) return html.slice(start, end);
-  const gaps = slots.slice(1).map((s, k) => html.slice(slots[k].end, s.start));
+  if (!slots.length) return cut(start, end);
+  const gaps = slots.slice(1).map((s, k) => cut(slots[k].end, s.start));
   const visible = ordered.filter((c) => !hidden.has(c.id));
-  let out = html.slice(start, slots[0].start);
+  let out = cut(start, slots[0].start);
   visible.forEach((c, k) => {
     out += renderChild(c);
     // A lone source slot has no gap to copy; only added bullets can follow it.
     if (k < visible.length - 1) out += gaps[Math.min(k, gaps.length - 1)] ?? "\n    ";
   });
-  return out + html.slice(slots[slots.length - 1].end, end);
+  return out + cut(slots[slots.length - 1].end, end);
 }
 
 /**
@@ -175,30 +210,52 @@ function renderRange(html, start, end, children, ordered, hidden, renderChild) {
 /**
  * @param {BlockTree} tree
  * @param {BlockView} view
- * @param {{added?: Record<string, AddedBullet[]>}} [extra] new bullets for an entry, by item id;
- *   placed by `view.order`, after the source bullets when the order does not name them
+ * @param {{added?: Record<string, AddedBullet[]>, tags?: Record<string, AddedBullet[]>}} [extra] new bullets for an
+ *   entry, by item id, and new competency tags, by section id; placed by `view.order`, after the source ones when
+ *   the order does not name them
  * @returns {string}
  */
 export function renderBlocks(tree, view, extra = {}) {
   const { html } = tree;
+  // Every copy of source markup goes through cut(), which swaps in edited
+  // titles. A title never straddles a block boundary, so a copied range
+  // holds a title whole or not at all.
+  const retitled = (tree.titles ?? []).filter((t) => view.titles?.[t.id] !== undefined && view.titles[t.id] !== t.text);
+  const cut = (a, b) => {
+    let out = "";
+    let at = a;
+    for (const t of retitled) {
+      if (t.inner[0] < a || t.inner[1] > b) continue;
+      out += html.slice(at, t.inner[0]) + escapeHtml(view.titles[t.id]);
+      at = t.inner[1];
+    }
+    return out + html.slice(at, b);
+  };
   const renderBullet = (b) => {
     const text = view.text[b.id];
-    if (text === undefined) return html.slice(b.start, b.end);
-    return html.slice(b.start, b.inner[0]) + escapeHtml(text) + html.slice(b.inner[1], b.end);
+    if (text === undefined) return cut(b.start, b.end);
+    return cut(b.start, b.inner[0]) + escapeHtml(text) + cut(b.inner[1], b.end);
   };
   const renderItem = (item) => {
-    if (!item.bullets.length) return html.slice(item.start, item.end);
+    if (!item.bullets.length) return cut(item.start, item.end);
     const added = item.kind === "entry" ? (extra.added?.[item.id] ?? []).filter((a) => a.text.trim()) : [];
-    if (!added.length) return renderRange(html, item.start, item.end, item.bullets, arrange(item.bullets, view.order[item.id]), view.hidden, renderBullet);
+    if (!added.length) return renderRange(cut, item.start, item.end, item.bullets, arrange(item.bullets, view.order[item.id]), view.hidden, renderBullet);
     const li = html.slice(item.bullets[0].start, item.bullets[0].inner[0]);
     const fresh = added.map((a) => ({ id: a.id, markup: `${li}${escapeHtml(a.text)}</li>` }));
     /** @type {(Bullet | {id: string, markup: string})[]} */
     const all = [...item.bullets, ...fresh];
-    return renderRange(html, item.start, item.end, item.bullets, arrange(all, view.order[item.id]), view.hidden, (c) => ("markup" in c ? c.markup : renderBullet(c)));
+    return renderRange(cut, item.start, item.end, item.bullets, arrange(all, view.order[item.id]), view.hidden, (c) => ("markup" in c ? c.markup : renderBullet(c)));
   };
   const renderSection = (s) => {
-    if (s.items.length && s.items.every((i) => view.hidden.has(i.id))) return "";
-    return renderRange(html, s.start, s.end, s.items, arrange(s.items, view.order[s.id]), view.hidden, renderItem);
+    const tags = s.kind === "competencies" && s.items.length ? (extra.tags?.[s.id] ?? []).filter((t) => t.text.trim()) : [];
+    if (s.items.length && [...s.items, ...tags].every((i) => view.hidden.has(i.id))) return "";
+    if (!tags.length) return renderRange(cut, s.start, s.end, s.items, arrange(s.items, view.order[s.id]), view.hidden, renderItem);
+    // A new tag copies the first source tag's opening markup, as a new bullet copies the first <li>.
+    const first = s.items[0];
+    const open = html.slice(first.start, html.indexOf(">", first.start) + 1);
+    const fresh = tags.map((t) => ({ id: t.id, markup: `${open}${escapeHtml(t.text)}</span>` }));
+    const all = [...s.items, ...fresh];
+    return renderRange(cut, s.start, s.end, s.items, arrange(all, view.order[s.id]), view.hidden, (c) => ("markup" in c ? c.markup : renderItem(c)));
   };
-  return renderRange(html, 0, html.length, tree.sections, arrange(tree.sections, view.order.root), view.hidden, renderSection);
+  return renderRange(cut, 0, html.length, tree.sections, arrange(tree.sections, view.order.root), view.hidden, renderSection);
 }

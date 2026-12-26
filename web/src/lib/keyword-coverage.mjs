@@ -8,9 +8,10 @@
 
 /**
  * @typedef {{term: string}} Kw
- * @typedef {{key: "covered"|"missing", label: string, hint: string, terms: string[]}} Tier
+ * @typedef {{key: "covered"|"missing"|"gained"|"dropped", label: string, hint: string, terms: string[]}} Tier
  * @typedef {{available: boolean, reason: string|null, total: number, presentCount: number,
- *            coveragePct: number|null, tiers: Tier[]}} CoverageModel
+ *            coveragePct: number|null, tiers: Tier[], cvKind: "tailored"|"base",
+ *            cvFile: string, baseCoveragePct: number|null}} CoverageModel
  */
 
 /**
@@ -54,6 +55,9 @@ export function coverageModel(payload) {
       presentCount: 0,
       coveragePct: null,
       tiers: [],
+      cvKind: "base",
+      cvFile: "cv.md",
+      baseCoveragePct: null,
     };
   }
 
@@ -67,8 +71,29 @@ export function coverageModel(payload) {
     // A percentage over no keywords is not 0% coverage, it is no measurement —
     // the same rule the analytics rates follow.
     coveragePct: total > 0 && Number.isFinite(r.coveragePct) ? r.coveragePct : null,
-    tiers: splitTiers(r),
+    tiers: [...splitTiers(r), ...tailoringDelta(r, payload.base)],
+    cvKind: payload.cv?.kind === "tailored" ? "tailored" : "base",
+    cvFile: typeof payload.cv?.file === "string" ? payload.cv.file : "cv.md",
+    baseCoveragePct: payload.base && num(payload.base.total) > 0 && Number.isFinite(payload.base.coveragePct) ? payload.base.coveragePct : null,
   };
+}
+
+/**
+ * What tailoring changed: keywords the tailored CV has that cv.md lacks, and
+ * keywords cv.md has that the tailored CV lost. Empty when there is no base.
+ *
+ * @param {{present?: string[]}} tailored
+ * @param {{present?: string[]}|null|undefined} base
+ * @returns {Tier[]}
+ */
+export function tailoringDelta(tailored, base) {
+  if (!base) return [];
+  const now = new Set(arr(tailored?.present));
+  const before = new Set(arr(base.present));
+  return [
+    { key: "gained", label: "Added by tailoring", hint: "not matched in cv.md", terms: [...now].filter((t) => !before.has(t)) },
+    { key: "dropped", label: "Dropped by tailoring", hint: "matched in cv.md, missing from the tailored CV", terms: [...before].filter((t) => !now.has(t)) },
+  ];
 }
 
 /**

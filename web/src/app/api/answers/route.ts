@@ -276,6 +276,7 @@ export async function POST(req: Request) {
   // reads as a transformation while being a loop with a side effect, and the two
   // halves drift the moment either is edited.
   const drafts = new Map<Question, string>();
+  const review: string[] = [];
   for (const { q, id } of todo) {
     // Said twice on purpose. `todo` already excluded these, so no value for one
     // can exist; this line is what keeps that true after a later edit changes how
@@ -283,9 +284,14 @@ export async function POST(req: Request) {
     // screens up is one edit away from being gone.
     if (isSensitiveQuestion(q.question)) continue;
     const answer = answers[id];
-    // needs_confirmation is the planner's own refusal flag. It is a second signal
-    // rather than the guarantee: the guarantee is the predicate above.
-    if (!answer || answer.needs_confirmation || !answer.value.trim()) continue;
+    if (!answer || !answer.value.trim()) continue;
+    // needs_confirmation with a written answer means "the CV only partly backs
+    // this", not a refusal: a refusal comes back empty (the prompt says so for
+    // sensitive and AI-addressed fields, and the predicate above already held
+    // the sensitive ones back). Dropping these drafts silently left the box
+    // blank with no message, so the user saw a button that did nothing. Keep
+    // the draft and tell the user to review it; nothing is ever submitted.
+    if (answer.needs_confirmation) review.push(q.question);
     drafts.set(q, answer.value);
   }
 
@@ -302,6 +308,13 @@ export async function POST(req: Request) {
     ok: true,
     questions: merged.map((q) => ({ ...q, maxWords: wordCapFrom(q.question) })),
     drafted,
+    review: review.length,
+    note:
+      drafted === 0
+        ? "The AI wrote no answer for these questions. Write them yourself, or reword the question and draft again."
+        : review.length
+          ? `Review ${review.length === 1 ? "this draft" : `these ${review.length} drafts`} before you send: your CV only partly covers what ${review.length === 1 ? "it asks" : "they ask"}, so check every claim.`
+          : undefined,
     truncated,
   });
 }

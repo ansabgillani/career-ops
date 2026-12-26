@@ -41,7 +41,8 @@ test("only this offer's finished pdf job refreshes the report", () => {
     "utf8",
   );
   assert.match(button, /pdfJobRefreshesReport\(detail, n\)/);
-  assert.match(button, /router\.refresh\(\)/);
+  // A finished run opens the Studio for review before the CV is sent.
+  assert.match(button, /router\.push\(detail\.overflow \? .*: studioHref\)/);
 });
 
 test("a finished run with no file on disk is not View tailored CV", () => {

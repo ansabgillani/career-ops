@@ -417,7 +417,8 @@ test("renderAndMarkPdf: generate-pdf.mjs exits 0 over a warn-only page budget ->
     assert.ok(result.error.length <= 200, `error must survive the route's 200-char cut, got ${result.error.length}`);
     assert.equal(calls.length, 1, "mark-pdf-ready.mjs must not run for a PDF that was never written");
     assert.deepEqual(readdirSync(dir).filter((f) => f.startsWith("cv-web-6.")), []);
-    assert.deepEqual(readdirSync(join(dir, "output")), [], "an overflow draft keeps no HTML");
+    // Local change: the HTML is kept so the CV Studio can open it for trimming.
+    assert.deepEqual(readdirSync(join(dir, "output")), ["cv-jane-acme-2026-07-26.html"], "an overflow keeps its HTML for the Studio");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -1137,4 +1138,29 @@ test("renderAndMarkPdf: a new ATS PDF replaces the previous file", async () => {
 test("failureReason: no failure marker -> whole stderr; empty -> generic message", () => {
   assert.equal(failureReason("boom"), "boom");
   assert.equal(failureReason(""), "PDF rendering failed.");
+});
+
+test("spawnGeneratePdf: skipFactCheck passes --skip-fact-check, and only then", async () => {
+  const calls = [];
+  const spawnFn = (execPath, args, opts) => { calls.push(args); return fakeChild({ exitCode: 0 }); };
+  const base = { spawnFn, execPath: "node", coreRoot: "/root", html: "/root/x.html", finalPdf: "/root/output/x.pdf", format: "letter", reportNum: "018" };
+  await spawnGeneratePdf({ ...base, skipFactCheck: true });
+  await spawnGeneratePdf(base);
+  assert.equal(calls[0].at(-1), "--skip-fact-check");
+  assert.ok(!calls[1].includes("--skip-fact-check"));
+});
+
+test("renderAndMarkPdf: an over-budget render keeps its HTML beside the PDF path so the CV Studio can trim it", async () => {
+  const dir = makeScratchDir();
+  const pdfPaths = makePdfPaths(dir, "12");
+  writeFileSync(pdfPaths.html, "<html>OVER</html>");
+  const stderr = `⚠️  CV is 3 pages; the allowed maximum is 2 pages. Trim it.\n⚠️  Overflow draft: ${pdfPaths.finalPdf.replace(/\.pdf$/, ".overflow.pdf")} (nothing was written to the output path).`;
+  const { spawnFn } = makeRouterSpawn({ "generate-pdf.mjs": { exitCode: 0, stderr } });
+  try {
+    const result = await renderAndMarkPdf({ spawnFn, execPath: "node", coreRoot: "/root", pdfPaths, format: "a4", reportNum: "12" });
+    assert.equal(result.kind, "render-failed");
+    assert.equal(readFileSync(pdfPaths.finalPdf.replace(/\.pdf$/, ".html"), "utf8"), "<html>OVER</html>");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

@@ -76,6 +76,7 @@ const DEFAULT_SECTION_TITLES = {
   awards: 'Awards & Honors',
   interests: 'Interests',
   skills: 'Skills',
+  languages: 'Languages',
 };
 
 // Escape user text for HTML text/attribute context. Covers the five characters
@@ -699,6 +700,45 @@ function buildInterests(items) {
     .join(', ');
 }
 
+// Local patch (2026-12-10, not upstream): spoken languages get their own
+// "Languages" section in a template with a {{LANGUAGES}} slot. The agent may
+// send them as `languages` or, as it usually does, as a "Spoken Languages"
+// skills row; that row is lifted out of Skills so it is not listed twice. A
+// template without the slot keeps (or gets) the skills row, so nothing vanishes.
+const SPOKEN_LANGUAGES_RE = /^\s*(spoken|human|natural)\s+languages?\s*$|^\s*languages?\s*\((spoken|human)\)\s*$|^\s*sprach(en|kenntnisse)\s*$/i;
+
+// "English (Fluent, C1), German (A2)" → two items: commas inside () don't split.
+function splitOutsideParens(text) {
+  const out = [];
+  let depth = 0, cur = '';
+  for (const ch of String(text)) {
+    if (ch === '(') depth++;
+    else if (ch === ')') depth = Math.max(0, depth - 1);
+    if (ch === ',' && depth === 0) { out.push(cur); cur = ''; } else cur += ch;
+  }
+  out.push(cur);
+  return out.map(x => x.trim()).filter(Boolean);
+}
+
+function withSpokenLanguages(payload, hasSlot) {
+  const skills = Array.isArray(payload.skills) ? payload.skills : [];
+  const lifted = skills.filter(c => SPOKEN_LANGUAGES_RE.test(String(c?.category ?? '')));
+  let languages = (Array.isArray(payload.languages) ? payload.languages : []).map(x => String(x ?? '').trim()).filter(Boolean);
+  if (!hasSlot) {
+    if (languages.length === 0 || lifted.length > 0) return { ...payload, languages: [] };
+    return { ...payload, languages: [], skills: [...skills, { category: 'Spoken Languages', items: languages.join(', ') }] };
+  }
+  if (languages.length === 0) {
+    languages = lifted.flatMap(c => Array.isArray(c.items) ? c.items.map(String) : splitOutsideParens(c.items ?? ''));
+  }
+  return { ...payload, languages, skills: skills.filter(c => !lifted.includes(c)) };
+}
+
+function buildLanguages(items) {
+  if (!Array.isArray(items) || items.length === 0) return '';
+  return `<div class="skills-grid">\n    <div class="skill-item">${items.map(escapeHtml).join(' &bull; ')}</div>\n  </div>`;
+}
+
 function buildSkills(categories, partial) {
   if (!Array.isArray(categories) || categories.length === 0) return '';
   if (!partial) {
@@ -812,6 +852,8 @@ function renderReport(payload, partials) {
     INTERESTS: buildInterests(payload.interests),
     SECTION_SKILLS: escapeHtml(sectionTitles.skills),
     SKILLS: buildSkills(payload.skills, partials.get('skills')),
+    SECTION_LANGUAGES: escapeHtml(sectionTitles.languages),
+    LANGUAGES: buildLanguages(payload.languages),
     CONSENT: escapeHtml((payload.consent || '').trim()),
   };
   return { substitutions, candidate };
@@ -833,6 +875,7 @@ function renderHtml(template, payload, templatePath) {
   // Load section partials from the sections/ directory co-located with the
   // template. Falls back to built-in builders when no partials directory exists.
   const partials = templatePath ? loadSectionPartials(templatePath) : new Map();
+  payload = withSpokenLanguages(payload, template.includes('{{LANGUAGES}}'));
 
   const { substitutions, candidate } = renderReport(payload, partials);
   substitutions.PHOTO = buildPhoto(candidate, candidate.name);

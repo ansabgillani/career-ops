@@ -3,8 +3,6 @@
 import Link from "next/link";
 import { Bookmark, BookmarkCheck, Loader2, X, CirclePause } from "lucide-react";
 import type { AwaitingAge, InboxJob } from "@/lib/career-ops";
-import type { AtsSource } from "@/lib/explore";
-import { ATS_LABEL } from "@/lib/explore";
 import { unscoredInboxHref } from "@/lib/posting-url.mjs";
 import { Badge } from "@/components/ui/badge";
 import { CompanyLogo } from "@/components/company-logo";
@@ -12,7 +10,7 @@ import { cn } from "@/lib/cn";
 import { ageLabels } from "@/lib/home/awaiting-age.mjs";
 import { inboxScoreTarget } from "@/lib/inbox-score-target.mjs";
 
-export type RowScore = { score: number | null; tone: "good" | "warn" | "bad" | "muted"; jobId: string; running: boolean; reportN?: number | null; needsReview?: boolean };
+export type RowScore = { score: number | null; tone: "good" | "warn" | "bad" | "muted"; jobId: string; running: boolean; reportN?: number | null; needsReview?: boolean; gateReason?: string };
 
 function agoLabel(age: number | null): string | null {
   if (age == null) return null;
@@ -40,11 +38,12 @@ export function TriageRow({
   onToggleSelect,
   onSave,
   onSkip,
+  onEvaluateAnyway,
 }: {
   index: number;
   cursor: boolean;
   job: InboxJob;
-  source: AtsSource | null;
+  source: { label: string; board: boolean } | null;
   age: number | null;
   reason?: string;
   scored?: RowScore;
@@ -55,6 +54,7 @@ export function TriageRow({
   onToggleSelect: () => void;
   onSave: () => void;
   onSkip: () => void;
+  onEvaluateAnyway?: () => void;
 }) {
   const ago = agoLabel(age);
   const labels = postingAge ? ageLabels(postingAge) : null;
@@ -101,7 +101,14 @@ export function TriageRow({
         </p>
         <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-faint">
           {job.location && <span className="truncate">{job.location}</span>}
-          {source && <span className="rounded bg-surface-hover px-1 py-px font-medium text-muted">{ATS_LABEL[source]}</span>}
+          {source && (
+            <span
+              title={source.board ? "Job board listing: not yet confirmed at the company" : "The company's own posting"}
+              className={cn("rounded px-1 py-px font-medium", source.board ? "bg-amber-500/10 text-amber-800 dark:text-amber-400" : "bg-surface-hover text-muted")}
+            >
+              {source.label}
+            </span>
+          )}
           {ago && <span>{ago}</span>}
           {labels && (
             <span data-testid="row-age" className="flex flex-wrap gap-x-2 tabular-nums">
@@ -121,6 +128,16 @@ export function TriageRow({
           <Link href={`/jobs/${scored.jobId}`} className="flex items-center gap-1.5 text-xs text-amber-800 dark:text-amber-400">
             <CirclePause className="size-3.5" /> Needs review
           </Link>
+          {onEvaluateAnyway && scored.gateReason !== "agency_confirmation" && (
+            <button
+              type="button"
+              onClick={onEvaluateAnyway}
+              title="Run the full evaluation despite the stop (this posting only)"
+              className="rounded-md px-2 py-1 text-xs font-medium text-brand-text transition-colors hover:bg-surface-hover max-sm:min-h-[44px]"
+            >
+              Evaluate anyway
+            </button>
+          )}
           <button
             type="button"
             onClick={onSkip}

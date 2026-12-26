@@ -115,22 +115,25 @@ test("opening a running worker from its pill keeps the evaluation streaming to c
   assert.deepEqual(errors, []);
 });
 
-test("a real reload still ends the run and the restored job reads as interrupted", {
+test("a reload re-attaches to the server-side worker instead of failing it", {
   skip, timeout: 120_000,
 }, async (t) => {
-  const { page, workers, saves, until, stored, startFromPipeline } = await setup(t);
+  // Workers belong to the server (run-hub.mjs): a reload only drops this
+  // page's watch. The restored job asks GET /api/run?id= for the run; this
+  // fixture worker lives outside the real server's hub, so the server answers
+  // 404 and the job reads as lost to a server restart, never as "page reloaded".
+  const { page, saves, until, stored, startFromPipeline } = await setup(t);
   const input = "https://example.com/fixture-beta";
   await startFromPipeline("Fixture Beta", input);
   await until(async () => (await stored())[0]?.status === "running", "the running job was never stored");
+  assert.equal((await stored())[0].serverRun, true, "a started job is marked as owned by the server");
 
   await page.reload();
-  await until(() => workers.get(input).dropped, "a reload must close the stream, which stops the worker");
-  await until(async () => (await stored())[0]?.status === "error", "the restored job was not marked as failed");
+  await until(async () => (await stored())[0]?.status === "error", "the restored job never re-attached");
   const [job] = await stored();
-  assert.equal(job.steps.at(-1).label, "Interrupted (page reloaded)");
-  assert.equal(job.result, undefined);
-  assert.equal(saves.length, 0, "an interrupted run must not be saved as finished");
-  await page.getByRole("complementary").getByRole("link", { name: /^Open worker: .*Failed$/ }).waitFor();
+  assert.match(job.steps.at(-1).label, /local server restarted/);
+  assert.equal(job.steps.some((s) => s.label === "Interrupted (page reloaded)"), false);
+  assert.equal(saves.length, 0, "an unfinished run must not be saved as finished");
 });
 
 test("an evaluation result opens its posting and report and sends decisions to the matching writer", {

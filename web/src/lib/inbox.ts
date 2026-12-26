@@ -40,14 +40,99 @@ export const SENIORITY_LABEL: Record<Seniority, string> = {
 
 export function seniorityFromTitle(title: string): Seniority | null {
   const t = ` ${title.toLowerCase()} `;
-  if (/\b(head|vp|vice president|director|chief|manager|mgr|lead)\b/.test(t)) return "lead";
-  if (/\b(staff|principal|distinguished|fellow|architect)\b/.test(t)) return "staff";
+  // Interns first: "Werkstudent Software Engineer" is not a mid-level engineer.
+  if (/\b(intern|internship|working student|werkstudent\w*|praktik\w*|apprentice|ausbildung|trainee)\b/.test(t)) return "intern";
+  if (/\b(head|vp|vice president|director|chief|cto|manager|mgr|lead|\w*leiter\w*|teamlead\w*)\b/.test(t)) return "lead";
+  if (/\b(staff|principal|distinguished|fellow|architect|architekt\w*)\b/.test(t)) return "staff";
   if (/\b(senior|sr\.?|snr)\b/.test(t)) return "senior";
-  if (/\b(junior|jr\.?|entry|graduate|associate)\b/.test(t)) return "junior";
-  if (/\b(intern|internship|working student|apprentice)\b/.test(t)) return "intern";
+  if (/\b(junior|jr\.?|entry|graduate|associate|berufseinsteiger\w*)\b/.test(t)) return "junior";
   // an untagged IC role sits in the broad middle
-  if (/\b(engineer|developer|scientist|designer|analyst|manager|specialist|consultant)\b/.test(t)) return "mid";
+  if (/(engineer|developer|entwickler|ingenieur|scientist|designer|analyst|specialist|consultant|programmer)/.test(t)) return "mid";
   return null;
+}
+
+// ── Local (2026-12-10): smarter inbox facets ─────────────────────────────
+// All free: URL host, title and location text. Counts on each chip come from
+// the same helpers, so a chip never offers a filter that matches nothing.
+
+/** Role family from the title; a title can be in several ("Backend AI Engineer"). */
+export const ROLE_TYPES = [
+  { key: "ai", label: "AI / ML", re: /\b(ai|ki|ml|llm|llms|genai|gen ai|machine learning|deep learning|nlp|computer vision|data scien\w*|applied scien\w*|mlops|ai\/ml|rag|agent\w*)\b/ },
+  { key: "backend", label: "Backend", re: /\b(backend|back-end|back end|server|api|golang|go engineer|java|python|node|kotlin)\b/ },
+  { key: "fullstack", label: "Full-stack", re: /\b(full.?stack|fullstack)\b/ },
+  { key: "frontend", label: "Frontend", re: /\b(frontend|front-end|front end|react|ui engineer|web developer|webentwickler\w*)\b/ },
+  { key: "platform", label: "DevOps / Platform", re: /\b(devops|sre|site reliability|platform|infrastructure|infra|cloud|kubernetes)\b/ },
+  { key: "data", label: "Data", re: /\b(data engineer\w*|analytics engineer|data platform|etl|dbt|data warehouse)\b/ },
+  { key: "mobile", label: "Mobile", re: /\b(ios|android|mobile|flutter|react native)\b/ },
+] as const;
+export type RoleType = (typeof ROLE_TYPES)[number]["key"];
+export function roleTypesOf(title: string): RoleType[] {
+  const t = title.toLowerCase();
+  return ROLE_TYPES.filter((r) => r.re.test(t)).map((r) => r.key);
+}
+
+/** Places, with the spellings the boards use folded together (München = Munich). */
+export const PLACES = [
+  { key: "berlin", label: "Berlin", re: /berlin/ },
+  { key: "munich", label: "Munich", re: /m(ü|ue|u)nchen|munich/ },
+  { key: "hamburg", label: "Hamburg", re: /hamburg/ },
+  { key: "frankfurt", label: "Frankfurt", re: /frankfurt/ },
+  { key: "cologne", label: "Cologne", re: /k(ö|oe)ln|cologne/ },
+  { key: "stuttgart", label: "Stuttgart", re: /stuttgart/ },
+  { key: "dusseldorf", label: "Düsseldorf", re: /d(ü|ue|u)sseldorf/ },
+  { key: "remote", label: "Remote", re: /remote|home.?office|anywhere|mobiles arbeiten/ },
+  { key: "abroad", label: "Outside Germany", re: /$^/ }, // decided in placesOf
+] as const;
+export type Place = (typeof PLACES)[number]["key"];
+const GERMANY = /germany|deutschland|bayern|bavaria|nrw|berlin|m(ü|ue|u)nchen|munich|hamburg|frankfurt|k(ö|oe)ln|cologne|stuttgart|d(ü|ue|u)sseldorf|leipzig|dresden|n(ü|ue|u)rnberg|nuremberg|hannover|karlsruhe|bremen|essen|dortmund|bonn|mannheim|augsburg|heidelberg|potsdam|regensburg|erlangen|freiburg|m(ü|ue|u)nster|aachen|ulm|kiel|mainz|wiesbaden|darmstadt|ingolstadt|j(ü|ue|u)lich|bochum|duisburg|wuppertal|bielefeld|braunschweig|chemnitz|magdeburg|rostock|saarbr(ü|ue|u)cken|w(ü|ue|u)rzburg|kassel|osnabr(ü|ue|u)ck|paderborn|g(ö|oe)ttingen|jena|erfurt|halle|l(ü|ue|u)beck|oldenburg|ludwigsburg|wolfsburg|walldorf|eschborn|unterf(ö|oe)hring|garching|ottobrunn|oberkochen|hilden|ratingen|neuss/;
+export function placesOf(location: string | undefined): Place[] {
+  const l = (location || "").toLowerCase();
+  if (!l.trim()) return [];
+  const out: Place[] = PLACES.filter((p) => p.re.test(l)).map((p) => p.key);
+  // Abroad: names a place and nothing in it is German. "Remote" alone stays unknown.
+  const placeText = l.replace(/remote|hybrid|on-?site|home.?office|anywhere|worldwide|europe|emea|eu\b/g, "").replace(/[^\p{L}]+/gu, "");
+  if (placeText && !GERMANY.test(l)) out.push("abroad");
+  return out;
+}
+
+/** Where a posting lives: the company's own careers site/ATS, or a job board. */
+const SITES: { base: string; label: string; board?: true }[] = [
+  { base: "greenhouse.io", label: "Greenhouse" }, { base: "lever.co", label: "Lever" }, { base: "ashbyhq.com", label: "Ashby" },
+  { base: "myworkdayjobs.com", label: "Workday" }, { base: "myworkdaysite.com", label: "Workday" }, { base: "personio.de", label: "Personio" },
+  { base: "personio.com", label: "Personio" }, { base: "smartrecruiters.com", label: "SmartRecruiters" }, { base: "workable.com", label: "Workable" },
+  { base: "recruitee.com", label: "Recruitee" }, { base: "join.com", label: "JOIN" }, { base: "bamboohr.com", label: "BambooHR" },
+  { base: "pinpointhq.com", label: "Pinpoint" }, { base: "rippling.com", label: "Rippling" }, { base: "teamtailor.com", label: "Teamtailor" },
+  { base: "xing.com", label: "XING", board: true }, { base: "stepstone.de", label: "StepStone", board: true },
+  { base: "germantechjobs.de", label: "germantechjobs", board: true }, { base: "linkedin.com", label: "LinkedIn", board: true },
+  { base: "welcometothejungle.com", label: "Welcome to the Jungle", board: true }, { base: "arbeitsagentur.de", label: "Arbeitsagentur", board: true },
+  { base: "startup.jobs", label: "startup.jobs", board: true }, { base: "arbeitnow.com", label: "arbeitnow", board: true },
+  { base: "wellfound.com", label: "Wellfound", board: true }, { base: "remotive.com", label: "Remotive", board: true },
+  { base: "weworkremotely.com", label: "We Work Remotely", board: true }, { base: "himalayas.app", label: "Himalayas", board: true },
+  { base: "indeed.com", label: "Indeed", board: true }, { base: "glassdoor.com", label: "Glassdoor", board: true },
+  { base: "startupmap.one", label: "StartupMap", board: true }, { base: "berlinstartupjobs.com", label: "Berlin Startup Jobs", board: true },
+];
+export function siteOf(url: string): { label: string; board: boolean } {
+  let host = "";
+  try { host = new URL(url).hostname.toLowerCase().replace(/^www\./, ""); } catch { return { label: "Other", board: false }; }
+  const hit = SITES.find((s) => host === s.base || host.endsWith(`.${s.base}`));
+  return hit ? { label: hit.label, board: Boolean(hit.board) } : { label: "Company careers page", board: false };
+}
+
+/** A title written in German: you may want those apart while your German is A2/B1. */
+const GERMAN_WORDS = /\b(entwickler\w*|softwareentwickl\w*|ingenieur\w*|informatiker\w*|werkstudent\w*|mitarbeiter\w*|leiter\w*|berater\w*|referent\w*|sachbearbeiter\w*|anwendungs\w*|fachinformatiker\w*|systemadministrator\w*|spezialist\w*|praktik\w*|ausbildung|stellvertret\w*|kaufm\w*|und|f(ü|ue)r|im|mit|bereich|schwerpunkt|abteilung)\b/;
+export function isGermanTitle(title: string): boolean {
+  return GERMAN_WORDS.test(title.toLowerCase());
+}
+
+/** Search box grammar: words must all appear; "a, b" means a OR b; "-word" excludes. */
+export function matchesQuery(text: string, query: string): boolean {
+  const t = text.toLowerCase();
+  const groups = query.toLowerCase().split(",").map((g) => g.trim().split(/\s+/).filter(Boolean)).filter((g) => g.length);
+  if (!groups.length) return true;
+  const excludes = groups.flat().filter((w) => w.startsWith("-") && w.length > 1).map((w) => w.slice(1));
+  if (excludes.some((w) => t.includes(w))) return false;
+  const includes = groups.map((g) => g.filter((w) => !w.startsWith("-"))).filter((g) => g.length);
+  return !includes.length || includes.some((g) => g.every((w) => t.includes(w)));
 }
 
 /** Whole days between an ISO date (YYYY-MM-DD) and now; null if unparseable. */

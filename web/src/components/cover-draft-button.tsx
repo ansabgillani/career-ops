@@ -1,15 +1,17 @@
 "use client";
 
-import { useMemo, useState, type FormEvent } from "react";
+import { useMemo, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { FileText, Loader2, Mail, RotateCcw, TriangleAlert } from "lucide-react";
+import { FileText, Loader2, Mail, RotateCcw, Sparkles, TriangleAlert } from "lucide-react";
+import { readSavedCliId } from "@/lib/saved-cli";
 import { useJobs } from "@/components/jobs/job-store";
 import { CostBadge } from "@/components/cost/cost-badge";
 import { coverDraftButtonState } from "@/lib/pdf-button-state.mjs";
 import { COVER_TONES } from "@/lib/cover-tones.mjs";
 import { COVER_QUESTIONS, storedCoverBrief } from "@/lib/cover-answers.mjs";
 import { pipelineQuery } from "@/lib/pipeline-navigation.mjs";
+import { CoverLetterEditor } from "@/components/jobs/cover-pdf-button";
 
 // Fires the real career-ops `cover` mode (worker kind "cover") for THIS
 // application. cover.md will not draft until the candidate answers its four
@@ -19,7 +21,7 @@ import { pipelineQuery } from "@/lib/pipeline-navigation.mjs";
 const fieldClass =
   "mt-1 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground focus:border-brand/50 focus:outline-none";
 
-export function CoverDraftButton({ n, company }: { n: string; company: string }) {
+export function CoverDraftButton({ n, company, role }: { n: string; company: string; role?: string }) {
   const { jobs, startJob } = useJobs();
   const listQuery = pipelineQuery(useSearchParams().toString());
   const jobQuery = listQuery ? `?${listQuery}` : "";
@@ -30,6 +32,31 @@ export function CoverDraftButton({ n, company }: { n: string; company: string })
     [jobs, n],
   );
   const state = coverDraftButtonState(job);
+  const formRef = useRef<HTMLFormElement>(null);
+  const [aiBusy, setAiBusy] = useState<string | null>(null);
+  const [aiError, setAiError] = useState<string | null>(null);
+  // "Add with AI": a suggested answer from the report and the user's own files,
+  // written into the field for the user to edit before drafting.
+  const addWithAi = async (question: string) => {
+    const form = formRef.current;
+    if (!form || aiBusy) return;
+    const cliId = readSavedCliId();
+    if (!cliId) return setAiError("No AI CLI is set up. Choose one in Config.");
+    const answered = Object.fromEntries(COVER_QUESTIONS.map((q) => [q.name, String(new FormData(form).get(q.name) ?? "")]));
+    setAiBusy(question);
+    setAiError(null);
+    try {
+      const r = await fetch("/api/cover-suggest", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ n, question, answered, cliId }) });
+      const body = (await r.json().catch(() => ({}))) as { answer?: string; error?: string };
+      const field = form.elements.namedItem(question);
+      if (r.ok && body.answer && field instanceof HTMLTextAreaElement) field.value = body.answer;
+      else setAiError(body.error ?? "The suggestion failed.");
+    } catch {
+      setAiError("The suggestion failed. Is the dashboard still running?");
+    } finally {
+      setAiBusy(null);
+    }
+  };
   // savedBrief is lost when the user leaves the page, typically to read a failed
   // run's log, so fall back to the answers that run kept (#7441).
   const prefill = savedBrief ?? storedCoverBrief(job?.brief);
@@ -90,18 +117,34 @@ export function CoverDraftButton({ n, company }: { n: string; company: string })
           <span>Cover letter not drafted. {state.failure.reason}</span>
         </Link>
       )}
+      <CoverLetterEditor key={n} n={n} draft={state.kind === "ready" ? job?.text : undefined} brief={job?.brief ?? savedBrief ?? undefined} company={company} role={role} />
       {open && (
-        <form onSubmit={submit} aria-label="Cover letter questions" className="basis-full rounded-2xl border border-border bg-surface/50 p-4">
+        <form ref={formRef} onSubmit={submit} aria-label="Cover letter questions" className="basis-full rounded-2xl border border-border bg-surface/50 p-4">
           {COVER_QUESTIONS.map((q) => (
-            <label key={q.name} className="mb-3 block text-sm font-medium text-foreground">
-              {q.label}
-              <span className="block text-xs font-normal text-muted">{q.hint}</span>
-              <textarea name={q.name} required maxLength={1000} rows={2} defaultValue={prefill?.[q.name] ?? ""} className={fieldClass} />
-            </label>
+            <div key={q.name} className="mb-3">
+              <div className="flex items-start justify-between gap-3">
+                <label htmlFor={`cover-${q.name}`} className="block text-sm font-medium text-foreground">
+                  {q.label}
+                  <span className="block text-xs font-normal text-muted">{q.hint}</span>
+                </label>
+                <button
+                  type="button"
+                  onClick={() => addWithAi(q.name)}
+                  disabled={aiBusy !== null}
+                  title="Suggest an answer from the report and your CV. You can edit it."
+                  className="inline-flex shrink-0 items-center gap-1 rounded-full border border-brand/40 px-2.5 py-1 text-xs font-medium text-brand-text transition-colors hover:bg-brand-soft disabled:opacity-50 max-sm:min-h-[44px]"
+                >
+                  {aiBusy === q.name ? <Loader2 className="size-3.5 animate-spin" /> : <Sparkles className="size-3.5" />} Add with AI
+                </button>
+              </div>
+              <textarea id={`cover-${q.name}`} name={q.name} required maxLength={1000} rows={2} defaultValue={prefill?.[q.name] ?? ""} className={fieldClass} />
+            </div>
           ))}
+          {aiBusy && <p className="mb-3 text-xs text-muted">Your AI CLI is reading the report and your CV. This uses tokens and can take a minute.</p>}
+          {aiError && <p role="alert" className="mb-3 text-xs text-red-700 dark:text-red-300">{aiError}</p>}
           <label className="mb-4 block text-sm font-medium text-foreground">
             Tone
-            <select name="tone" defaultValue={prefill?.tone || "mirror"} className={fieldClass}>
+            <select name="tone" defaultValue={prefill?.tone || "founder"} className={fieldClass}>
               {Object.entries(COVER_TONES).map(([id, label]) => (
                 <option key={id} value={id}>{label}</option>
               ))}

@@ -61,6 +61,7 @@ export function ApplicationQuestions({ n }: { n: string }) {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<null | "save" | "draft">(null);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [source, setSource] = useState<"saved" | "block-h" | null>(null);
   // True only after the saved answers have actually loaded. A save replaces
   // what is stored, so until then saving (and drafting, which ends in a save)
@@ -112,6 +113,7 @@ export function ApplicationQuestions({ n }: { n: string }) {
     const sent = questions;
     setBusy(as);
     setError(null);
+    setNotice(null);
     try {
       const r = await fetch("/api/answers", {
         method: "POST",
@@ -127,6 +129,8 @@ export function ApplicationQuestions({ n }: { n: string }) {
       const incoming = j.questions as Q[];
       // What the route wrote is what the report now holds, whether or not the
       // screen has moved past it.
+      // The route explains a draft that needs review, or why nothing was drafted.
+      if (typeof j.note === "string") setNotice(j.note);
       setOnDisk(incoming);
       setQuestions((prev) => mergeDraftedAnswers({ sent, current: prev, incoming }) as Q[]);
       setSource("saved");
@@ -293,6 +297,7 @@ export function ApplicationQuestions({ n }: { n: string }) {
           Those are yours to answer.
         </p>
         {error && <p className="mt-2 text-xs text-rose-400">{error}</p>}
+        {notice && <p className="mt-2 text-xs text-amber-400">{notice}</p>}
         {!loadedOk && (
           <button
             type="button"

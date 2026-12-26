@@ -16,10 +16,12 @@ import { resolvePdfPaths, type PdfPaths } from "@/lib/pdf-paths.mjs";
 import { renderAndMarkPdf, writeCvHtml, pdfRunOutcome } from "@/lib/pdf-render.mjs";
 import { materializeTailoredCv, withSharedPdfPath } from "@/lib/cv-from-json.mjs";
 import { saveBuiltCv } from "@/lib/pdf-run-save.mjs";
+import { runPlanner } from "@/lib/apply/planner";
 import { createCvEnvelopeFilter } from "@/lib/cv-envelope.mjs";
 import { createReportEnvelopeFilter } from "@/lib/report-envelope.mjs";
+import { adoptRun, failRun, hasRun, isRunId, reserveRun, stopRun, watchRun } from "@/lib/run-hub.mjs";
 import { persistEvaluation, evaluateRunOutcome, evaluationOutcomeEvent } from "@/lib/report-persist.mjs";
-import { buildPrompt, isShellSafeCompanyName } from "@/lib/run-prompts.mjs";
+import { buildPrompt, isShellSafeCompanyName, MAX_EVAL_NOTES } from "@/lib/run-prompts.mjs";
 import { isTruncatedJd, prefetchJd } from "@/lib/jd-prefetch.mjs";
 import { isLocalInput, isWorkerReadLocalCapture, readLocalJd } from "@/lib/jd-local.mjs";
 import { runCoreCli } from "@/lib/core-cli";
@@ -41,9 +43,60 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 800; // a real oferta evaluation / pdf-mode CV tailoring + render is heavy and multi-step
 
+type RunBody = { kind?: string; input?: string; cliId?: string; brief?: unknown; evaluationSections?: unknown; ats?: unknown; evaluateAnyway?: unknown; notes?: unknown; agency?: unknown; jobId?: unknown };
+
+const NDJSON_HEADERS = {
+  "Content-Type": "text/plain; charset=utf-8",
+  "Cache-Control": "no-cache, no-transform",
+  "X-Accel-Buffering": "no",
+};
+
+function watchResponse(id: string): Response {
+  const stream = watchRun(id);
+  return stream ? new Response(stream, { headers: NDJSON_HEADERS }) : Response.json({ error: "unknown worker" }, { status: 404 });
+}
+
+// A run started with a jobId belongs to the server, not the request: the hub
+// reads it to the end, and the page (this one, or one opened after a reload)
+// only watches. A request without one keeps the old request-bound behaviour.
 export async function POST(req: Request) {
-  const body = await readJsonObject<{ kind?: string; input?: string; cliId?: string; brief?: unknown; evaluationSections?: unknown; ats?: unknown }>(req);
+  const body = await readJsonObject<RunBody>(req);
   if (!body) return new Response(JSON.stringify({ error: "bad json" }), { status: 400 });
+  const jobId = isRunId(body.jobId) ? (body.jobId as string) : null;
+  if (!jobId) return startRun(req, body, null);
+  // Two tabs restoring the same queued job: the second one just watches.
+  if (hasRun(jobId)) return watchResponse(jobId);
+  reserveRun(jobId);
+  let res: Response;
+  try {
+    res = await startRun(req, body, jobId);
+  } catch (err) {
+    failRun(jobId, err instanceof Error ? err.message : "failed to start the worker");
+    throw err;
+  }
+  if (res.ok && res.body && res.headers.get("Content-Type")?.startsWith("text/plain")) {
+    adoptRun(jobId, res.body);
+    return watchResponse(jobId);
+  }
+  const refusal = (await res.clone().json().catch(() => ({}))) as { error?: string };
+  failRun(jobId, refusal.error || `Failed to start (${res.status})`);
+  return res;
+}
+
+// Re-attach after a reload: every event so far, then the live ones.
+export async function GET(req: Request) {
+  const id = new URL(req.url).searchParams.get("id");
+  return isRunId(id) ? watchResponse(id as string) : Response.json({ error: "id required" }, { status: 400 });
+}
+
+// The user dismissed a running worker: stop it for real.
+export async function DELETE(req: Request) {
+  const id = new URL(req.url).searchParams.get("id");
+  if (!isRunId(id)) return Response.json({ error: "id required" }, { status: 400 });
+  return Response.json({ stopped: stopRun(id as string) });
+}
+
+async function startRun(req: Request, body: RunBody, jobId: string | null): Promise<Response> {
   const { kind = "evaluate", input, cliId: requestedCliId, brief } = body;
   const evaluation = kind === "evaluate" ? parseEvaluationOptions(body.evaluationSections) : undefined;
   if (evaluation && !evaluation.ok) return Response.json({ error: evaluation.error }, { status: 400 });
@@ -244,9 +297,11 @@ export async function POST(req: Request) {
     // board that renders its JD from script data looks like an empty shell to the
     // worker and the run ends as "Needs review" on a live posting. null (plain
     // boards, any miss) leaves the worker on its WebFetch path.
-    const prefetch = kind === "evaluate" && !localJd ? await prefetchJd(input, runCoreCli, req.signal) : null;
+    // A background run (jobId) outlives its request, so a reload must not abort it.
+    const callerSignal = jobId ? undefined : req.signal;
+    const prefetch = kind === "evaluate" && !localJd ? await prefetchJd(input, runCoreCli, callerSignal) : null;
     // The caller went away while the JD was being read: do not start a worker for nobody.
-    if (req.signal.aborted) {
+    if (callerSignal?.aborted) {
       if (writeToken !== null) releaseTrackerWrite(writeToken);
       return new Response(null, { status: 499 });
     }
@@ -280,6 +335,9 @@ export async function POST(req: Request) {
       prefetchedJd,
       closedEvidence,
       localJd: localJd?.ok ? { reference: localJd.reference, text: localJd.text } : null,
+      evaluateAnyway: kind === "evaluate" && body.evaluateAnyway === true,
+      notes: kind === "evaluate" && typeof body.notes === "string" ? body.notes.trim().slice(0, MAX_EVAL_NOTES) : "",
+      agency: kind === "evaluate" && typeof body.agency === "string" ? body.agency.trim().slice(0, 200) : "",
     });
 
     const isClaude = cliId === "claude";
@@ -712,6 +770,23 @@ export async function POST(req: Request) {
                       htmlPath: pdfPaths.html,
                       finalPdf: pdfPaths.finalPdf,
                       ats: body.ats === true,
+                      // One read-only CLI call to reword claims the fact gate would block.
+                      askAi: async (prompt: string) => {
+                        if (closed) return null;
+                        send({ type: "status", label: "Repairing claims the fact check flagged…" });
+                        const run = await runPlanner({
+                          cliId,
+                          spec,
+                          binPath,
+                          prompt,
+                          fieldCount: 10,
+                          cwd: careerOpsRoot(),
+                          t0: Date.now(),
+                          log: () => {},
+                          allowed: "Read",
+                        });
+                        return run.buf.trim() ? run.buf : null;
+                      },
                     });
                     if (built.ok && built.scratchDir) scratchDir = built.scratchDir;
                     return built;
@@ -802,11 +877,5 @@ export async function POST(req: Request) {
     },
   });
 
-  return new Response(stream, {
-    headers: {
-      "Content-Type": "text/plain; charset=utf-8",
-      "Cache-Control": "no-cache, no-transform",
-      "X-Accel-Buffering": "no",
-    },
-  });
+  return new Response(stream, { headers: NDJSON_HEADERS });
 }

@@ -51,6 +51,9 @@ export function restoreStoredJobs(stored, now) {
   if (!Array.isArray(stored)) return [];
   return stored.map((job) => {
     if (job?.status !== "running") return job;
+    // A job that recorded how it started runs on the server: the provider
+    // re-attaches to it (or starts it, if it was still queued) instead.
+    if (job.runOpts) return job;
     const steps = Array.isArray(job.steps) ? job.steps : [];
     return {
       ...job,

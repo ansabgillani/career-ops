@@ -39,7 +39,7 @@ export type StudioLoad =
 
 type KeywordMatch = { extractKeywords: (report: string) => string[]; keywordCount: (keyword: string, text: string) => number };
 
-async function coreModule<T>(name: string): Promise<T> {
+export async function coreModule<T>(name: string): Promise<T> {
   return import(/* webpackIgnore: true */ pathToFileURL(rootScript(name)).href) as Promise<T>;
 }
 
@@ -267,18 +267,25 @@ export async function unsupportedRewriteClaims(text: string, bulletText: string)
   return { claims, warning: voice.voiceDashWarning(issues) };
 }
 
+/** Numbers and claims `text` makes that `source` does not: a format fix must add none. */
+export async function claimsAddedTo(text: string, source: string): Promise<string[]> {
+  const { auditClaims } = await coreModule<VerifyCvFacts>("verify-cv-facts");
+  return auditClaims(text, source).invented;
+}
+
 export type RenderOutcome = { ok: true; pdf: string; indexed: boolean; warnings: string[] } | { ok: false; error: string };
 
 /**
  * Write the edited CV beside the original and render it through the same
- * generate-pdf.mjs the pdf flow uses, so the fact gate runs on every edit and
- * data/pdf-index.tsv points Apply at the edited PDF. `indexed` is false when
+ * generate-pdf.mjs the pdf flow uses, so data/pdf-index.tsv points Apply at
+ * the edited PDF. The fact gate is skipped here: it already ran when the CV
+ * was generated, and Save for apply is the user confirming their own edits. `indexed` is false when
  * the render succeeded but the index still names another PDF.
  */
 export async function renderEditedPdf(load: Extract<StudioLoad, { ok: true }>, edits: StudioEdits): Promise<RenderOutcome> {
   const root = careerOpsRoot();
-  const { view, added } = resolveStudio(load.doc, edits);
-  const html = renderBlocks(load.tree, view, { added });
+  const { view, added, tags } = resolveStudio(load.doc, edits);
+  const html = renderBlocks(load.tree, view, { added, tags });
   const outDir = path.join(root, "output");
   const editedStem = path.join(outDir, load.file.replace(/\.html$/i, EDITED_SUFFIX));
   const editedHtml = `${editedStem}.html`;
@@ -286,7 +293,7 @@ export async function renderEditedPdf(load: Extract<StudioLoad, { ok: true }>, e
   const previousHtml = fs.existsSync(editedHtml) ? fs.readFileSync(editedHtml, "utf8") : null;
   atomicWrite(editedHtml, html);
   const format = /size:\s*a4/i.test(html) ? "a4" : "letter";
-  const render = await spawnGeneratePdf({ spawnFn: spawn, execPath: process.execPath, coreRoot: resolveCodeRoot(process.cwd(), process.env), dataRoot: root, html: editedHtml, finalPdf: editedPdf, format, reportNum: load.reportNum });
+  const render = await spawnGeneratePdf({ spawnFn: spawn, execPath: process.execPath, coreRoot: resolveCodeRoot(process.cwd(), process.env), dataRoot: root, html: editedHtml, finalPdf: editedPdf, format, reportNum: load.reportNum, skipFactCheck: true });
   // A render over a warn-only page budget exits 0 but leaves nothing at
   // editedPdf (the PDF went to a sibling .overflow.pdf draft, #6377), so the
   // exit code alone would keep an HTML and mark the tracker ready for a PDF

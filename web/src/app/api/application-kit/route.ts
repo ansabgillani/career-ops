@@ -24,6 +24,11 @@ import {
 import { spawnHeadlessCli } from "@/lib/spawn-cli.mjs";
 import { spillOversizedPrompt } from "@/lib/oversized-prompt.mjs";
 import { CAPS } from "@/lib/worker-capabilities.mjs";
+import { scopeFrom } from "@/lib/claude-invocation.mjs";
+
+// The kit needs no tools; Read is the narrowest scope the Claude argv accepts.
+// --strict-mcp-config is required for a non-writing worker (cli-fencing, #2507).
+const KIT_SCOPE = scopeFrom("Read");
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -491,7 +496,11 @@ ${formQuestions || "No questions supplied."}`;
 
   let stdout: string;
   try {
-    const result = await runCli(resolved.binPath, prompt, (text) => resolved.spec.args(text), root, resolved.spec.id);
+    const result = await runCli(resolved.binPath, prompt, (text) =>
+        resolved.spec.id === "claude"
+          ? ["-p", text, "--permission-mode", "acceptEdits", "--strict-mcp-config", "--allowedTools", KIT_SCOPE.allowed, "--disallowedTools", KIT_SCOPE.disallowed]
+          : resolved.spec.args(text),
+      root, resolved.spec.id);
     stdout = result.stdout;
   } catch (error: any) {
     return Response.json({ error: error?.message || "Generation failed" }, { status: 500 });

@@ -128,10 +128,10 @@ export function pdfFingerprint(file) {
  * this render has a new identity, one that was kept or never written has the
  * old one (or none). Every caller reads `delivered`, so the judgement lives
  * here and not in one of them.
- * @param {{spawnFn: Function, execPath: string, coreRoot: string, html: string, finalPdf: string, format: "letter"|"a4", reportNum: string, dataRoot?: string}} args
+ * @param {{spawnFn: Function, execPath: string, coreRoot: string, html: string, finalPdf: string, format: "letter"|"a4", reportNum: string, dataRoot?: string, skipFactCheck?: boolean}} args
  * @returns {Promise<{ok: boolean, delivered: boolean, stderr: string}>}
  */
-export function spawnGeneratePdf({ spawnFn, execPath, coreRoot, html, finalPdf, format, reportNum, dataRoot }) {
+export function spawnGeneratePdf({ spawnFn, execPath, coreRoot, html, finalPdf, format, reportNum, dataRoot, skipFactCheck = false }) {
   if (dataRoot && !fs.existsSync(dataRoot)) {
     return Promise.resolve({ ok: false, delivered: false, stderr: dataFolderMissingMessage(dataRoot) });
   }
@@ -145,7 +145,10 @@ export function spawnGeneratePdf({ spawnFn, execPath, coreRoot, html, finalPdf, 
       // from the template's fixed markup order, so this guard would otherwise
       // hard-fail every web-triggered render — same bypass a human already
       // applies manually via the CLI when this diverges.
-      [path.join(coreRoot, "generate-pdf.mjs"), html, finalPdf, `--format=${format}`, `--report=${reportNum}`, "--allow-reorder"],
+      // --skip-fact-check only for a CV the user already reviewed and saved in
+      // the Studio: the gate ran when the CV was generated, and the user's own
+      // confirmed wording is theirs to send.
+      [path.join(coreRoot, "generate-pdf.mjs"), html, finalPdf, `--format=${format}`, `--report=${reportNum}`, "--allow-reorder", ...(skipFactCheck ? ["--skip-fact-check"] : [])],
       // windowsHide: see api/doctor/route.ts — a stale inherited console
       // kills every child with 0xC0000142 on Windows; never inherit one.
       {
@@ -221,6 +224,15 @@ export function spawnAtsPdf({ spawnFn, execPath, coreRoot, html, finalPdf, forma
  * @param {string} finalPdf
  * @returns {string}
  */
+/**
+ * Did this output report a CV or cover letter over its page budget?
+ * @param {string} text
+ * @returns {boolean}
+ */
+export function isPageOverflow(text) {
+  return /the allowed maximum is \d+ pages?\./.test(text || "");
+}
+
 export function undeliveredRenderError(render, finalPdf) {
   if (!render.ok) return failureReason(render.stderr);
   const budgetLine = /CV is \d+ pages?; the allowed maximum is \d+ pages?\./.exec(render.stderr)?.[0] ?? null;
@@ -382,7 +394,10 @@ export async function renderAndMarkPdf({ spawnFn, execPath, coreRoot, pdfPaths, 
   // so it is reported the way a strict overflow is. spawnGeneratePdf judges
   // delivery from the file itself.
   const render = await spawnGeneratePdf({ spawnFn, execPath, coreRoot, html: pdfPaths.html, finalPdf: pdfPaths.finalPdf, format, reportNum, dataRoot });
-  if (render.delivered) keepTailoredHtml(pdfPaths, warnings);
+  // An over-budget render still keeps its HTML, so the CV Studio can open it
+  // and the user can trim it there instead of paying for another AI run.
+  const overBudget = render.ok && !render.delivered && isPageOverflow(render.stderr);
+  if (render.delivered || overBudget) keepTailoredHtml(pdfPaths, warnings);
   const atsTarget = ats?.html && ats.finalPdf && ats.finalPdf !== pdfPaths.finalPdf ? ats.finalPdf : null;
   if (render.delivered && atsTarget) {
     const atsRender = await spawnAtsPdf({ spawnFn, execPath, coreRoot, html: ats.html, finalPdf: atsTarget, format, dataRoot });

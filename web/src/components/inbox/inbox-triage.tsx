@@ -2,18 +2,17 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Undo2 } from "lucide-react";
-import { evaluationNeedsReview } from "@/lib/job-gate.mjs";
+import { Copy, SlidersHorizontal, Undo2 } from "lucide-react";
+import { evaluationGateForJob, evaluationNeedsReview } from "@/lib/job-gate.mjs";
 import { useJobs } from "@/components/jobs/job-store";
 import type { AwaitingAge, InboxJob } from "@/lib/career-ops";
-import type { AtsSource } from "@/lib/explore";
-import { ATS_SOURCES } from "@/lib/explore";
-import { daysSince, seniorityFromTitle, sourceFromUrl, SENIORITY_ORDER, type Seniority } from "@/lib/inbox";
+import { daysSince, isGermanTitle, matchesQuery, placesOf, roleTypesOf, seniorityFromTitle, siteOf, type Place, type RoleType, type Seniority } from "@/lib/inbox";
 import { LinkedInPaste } from "@/components/linkedin-paste";
 import { orderInbox } from "@/lib/core/inbox-rank.mjs";
 import { cursorAfterRemoval, inboxCommand, moveCursor, selectionWithout, typingFromTarget } from "@/lib/inbox-keys.mjs";
 import { canScoreInboxJob, inboxScoreTarget, skippableJobs } from "@/lib/inbox-score-target.mjs";
-import { FacetChips } from "./facet-chips";
+import { FacetChips, NO_FILTERS, filtersActive, type FacetCounts, type InboxFilters } from "./facet-chips";
+import { findDuplicateGroups } from "@/lib/inbox-duplicates.mjs";
 import { TriageRow, type RowScore } from "./triage-row";
 import { ShortlistTray, type ShortItem } from "./shortlist-tray";
 import { cn } from "@/lib/cn";
@@ -25,6 +24,8 @@ import { DEFAULT_INBOX_SORT, INBOX_SORT_STORAGE_KEY, readInboxSort, writeInboxSo
 
 const SHORTLIST_KEY = "career-ops:shortlist";
 const HIDDEN_KEY = "career-ops:hidden";
+const NOT_DUPES_KEY = "career-ops:not-duplicates";
+const FILTERS_KEY = "career-ops:inbox-filters";
 const BATCH = 20;
 // Reading window.localStorage itself throws when storage is blocked.
 function browserStorage(): Storage | null {
@@ -45,11 +46,27 @@ export function InboxTriage({ inbox, ages = {} }: { inbox: InboxJob[]; ages?: Re
   const restoreRunning = useRef(false);
 
   // facets
-  const [within, setWithin] = useState<number | null>(null);
-  const [sources, setSources] = useState<Set<AtsSource>>(() => new Set());
-  const [seniorities, setSeniorities] = useState<Set<Seniority>>(() => new Set());
-  const [locQ, setLocQ] = useState("");
-  const [kw, setKw] = useState("");
+  // One filter object, kept per browser so a reload does not lose it.
+  const [filters, setFiltersState] = useState<InboxFilters>(NO_FILTERS);
+  useEffect(() => {
+    try { setFiltersState({ ...NO_FILTERS, ...JSON.parse(localStorage.getItem(FILTERS_KEY) || "{}") }); } catch { /* ignore */ }
+  }, []);
+  const setFilters = (next: InboxFilters) => {
+    setFiltersState(next);
+    try { localStorage.setItem(FILTERS_KEY, JSON.stringify(next)); } catch { /* quota */ }
+  };
+  const [showFilters, setShowFilters] = useState(false);
+  const [showDupes, setShowDupes] = useState(false);
+  // Groups the user marked "Not a duplicate", by group id (its sorted URLs).
+  const [notDupes, setNotDupes] = useState<string[]>([]);
+  useEffect(() => {
+    try { setNotDupes(JSON.parse(localStorage.getItem(NOT_DUPES_KEY) || "[]")); } catch { /* ignore */ }
+  }, []);
+  const markNotDupe = (id: string) => setNotDupes((list) => {
+    const next = [...list, id];
+    try { localStorage.setItem(NOT_DUPES_KEY, JSON.stringify(next)); } catch { /* quota */ }
+    return next;
+  });
   const [showAll, setShowAll] = useState(false);
   // Both start on the default so server and client render the same; the mount
   // effect loads this browser's saved default. Picking a sort only changes the
@@ -145,11 +162,19 @@ export function InboxTriage({ inbox, ages = {} }: { inbox: InboxJob[]; ages?: Re
   // triages once (and Save/Skip/score, all keyed by URL, act on it coherently).
   const enriched = useMemo(() => {
     const seen = new Set<string>();
-    const out: { job: InboxJob; source: AtsSource | null; seniority: Seniority | null; age: number | null }[] = [];
+    const out: { job: InboxJob; seniority: Seniority | null; age: number | null; roles: RoleType[]; places: Place[]; site: { label: string; board: boolean }; german: boolean }[] = [];
     for (const job of inbox) {
       if (seen.has(job.url)) continue;
       seen.add(job.url);
-      out.push({ job, source: sourceFromUrl(job.url), seniority: seniorityFromTitle(job.role), age: daysSince(job.postedAt, now) });
+      out.push({
+        job,
+        seniority: seniorityFromTitle(job.role),
+        age: daysSince(job.postedAt, now),
+        roles: roleTypesOf(job.role),
+        places: placesOf(job.location),
+        site: siteOf(job.url),
+        german: isGermanTitle(job.role),
+      });
     }
     return out;
   }, [inbox, now]);
@@ -164,35 +189,46 @@ export function InboxTriage({ inbox, ages = {} }: { inbox: InboxJob[]; ages?: Re
     }
     const m = new Map<string, RowScore>();
     for (const [url, j] of best) {
-      m.set(url, { score: j.result?.score ?? null, tone: j.result?.tone ?? "muted", jobId: j.id, running: j.status === "running", reportN: j.reportN, needsReview: evaluationNeedsReview(j) });
+      m.set(url, { score: j.result?.score ?? null, tone: j.result?.tone ?? "muted", jobId: j.id, running: j.status === "running", reportN: j.reportN, needsReview: evaluationNeedsReview(j), gateReason: evaluationGateForJob(j)?.reason });
     }
     return m;
   }, [jobs]);
 
-  // facet options — only surface what's actually present in the (non-hidden) data
-  const availSources = useMemo(() => {
-    const set = new Set<AtsSource>();
-    for (const e of enriched) if (e.source && !hidden.includes(e.job.url)) set.add(e.source);
-    return ATS_SOURCES.filter((s) => set.has(s));
-  }, [enriched, hidden]);
-  const availSeniorities = useMemo(() => {
-    const set = new Set<Seniority>();
-    for (const e of enriched) if (e.seniority && !hidden.includes(e.job.url)) set.add(e.seniority);
-    return SENIORITY_ORDER.filter((s) => set.has(s));
+  // Chip counts over the visible (non-hidden) inbox: a chip with no rows is not offered.
+  const counts = useMemo<FacetCounts>(() => {
+    const c: FacetCounts = { roles: {}, levels: {}, places: {}, sites: [], company: 0, board: 0, german: 0 };
+    const sites = new Map<string, number>();
+    for (const e of enriched) {
+      if (hidden.includes(e.job.url)) continue;
+      for (const r of e.roles) c.roles[r] = (c.roles[r] ?? 0) + 1;
+      if (e.seniority) c.levels[e.seniority] = (c.levels[e.seniority] ?? 0) + 1;
+      for (const p of e.places) c.places[p] = (c.places[p] ?? 0) + 1;
+      if (e.site.board) c.board++; else c.company++;
+      if (e.german) c.german++;
+      sites.set(e.site.label, (sites.get(e.site.label) ?? 0) + 1);
+    }
+    c.sites = [...sites].sort((a, b) => b[1] - a[1]);
+    return c;
   }, [enriched, hidden]);
 
+  // Within a group (roles, levels, places) chips are OR; across groups AND.
   const filtered = useMemo(
     () =>
       enriched.filter((e) => {
+        const f = filters;
         if (hidden.includes(e.job.url)) return false;
-        if (within != null && (e.age == null || e.age > within)) return false;
-        if (sources.size && (!e.source || !sources.has(e.source))) return false;
-        if (seniorities.size && (!e.seniority || !seniorities.has(e.seniority))) return false;
-        if (locQ.trim() && !(e.job.location || "").toLowerCase().includes(locQ.trim().toLowerCase())) return false;
-        if (kw.trim() && !`${e.job.company} ${e.job.role}`.toLowerCase().includes(kw.trim().toLowerCase())) return false;
+        if (f.within != null && (e.age == null || e.age > f.within)) return false;
+        if (f.minFit != null && (e.job.fit?.score ?? -1) < f.minFit) return false;
+        if (f.roles.length && !e.roles.some((r) => f.roles.includes(r))) return false;
+        if (f.levels.length && (!e.seniority || !f.levels.includes(e.seniority))) return false;
+        if (f.places.length && !e.places.some((p) => f.places.includes(p))) return false;
+        if (f.where && e.site.board !== (f.where === "board")) return false;
+        if (f.site && e.site.label !== f.site) return false;
+        if (f.hideGerman && e.german) return false;
+        if (f.q.trim() && !matchesQuery(`${e.job.company} ${e.job.role} ${e.job.location ?? ""}`, f.q)) return false;
         return true;
       }),
-    [enriched, hidden, within, sources, seniorities, locQ, kw],
+    [enriched, hidden, filters],
   );
 
   // Fit order lives in core/inbox-rank.mjs. This is the only sort.
@@ -202,7 +238,7 @@ export function InboxTriage({ inbox, ages = {} }: { inbox: InboxJob[]; ages?: Re
     fit: entry.job.fit ?? null,
   })), sortMode), [filtered, sortMode]);
 
-  const anyFacet = within != null || sources.size > 0 || seniorities.size > 0 || locQ.trim() !== "" || kw.trim() !== "";
+  const anyFacet = filtersActive(filters);
   // Keep the batch cap with filters on too: filters sit under the list, so an
   // uncapped match set pushes what the filter did off screen.
   const capped = !showAll;
@@ -212,13 +248,20 @@ export function InboxTriage({ inbox, ages = {} }: { inbox: InboxJob[]; ages?: Re
 
   useEffect(() => {
     setShowAll(false);
-  }, [within, sources, seniorities, locQ, kw]);
-  // Chip/facet changes only — scrolling on every locQ/kw keystroke pulls the
+  }, [filters]);
+  const activeFacets = [filters.q.trim() !== "", filters.within != null, filters.minFit != null, filters.roles.length > 0, filters.levels.length > 0, filters.places.length > 0, filters.where != null, filters.site !== "", filters.hideGerman].filter(Boolean).length;
+  const dupeGroups = useMemo(
+    () => findDuplicateGroups(enriched.filter((e) => !hidden.includes(e.job.url)).map((e) => e.job)).filter((group) => !notDupes.includes(group.id)),
+    [enriched, hidden, notDupes],
+  );
+  const dupeExtras = dupeGroups.flatMap((group) => group.extras);
+  // Chip/facet changes only — scrolling on every search keystroke pulls the
   // focused text input out of view while the user is still typing.
+  const chipKey = JSON.stringify({ ...filters, q: "" });
   useEffect(() => {
-    if (within == null && sources.size === 0 && seniorities.size === 0) return;
+    if (chipKey === JSON.stringify({ ...NO_FILTERS, q: "" })) return;
     listTopRef.current?.scrollIntoView({ block: "nearest" });
-  }, [within, sources, seniorities]);
+  }, [chipKey]);
   useEffect(() => {
     setCursor((index) => (visible.length === 0 ? -1 : index < 0 ? index : Math.min(index, visible.length - 1)));
   }, [visible.length]);
@@ -430,7 +473,13 @@ export function InboxTriage({ inbox, ages = {} }: { inbox: InboxJob[]; ages?: Re
         <p className="text-sm font-medium text-foreground">
           {anyFacet ? `${filtered.length} match${filtered.length === 1 ? "" : "es"}` : capped ? (sortMode === "newest" ? "Fresh — worth a look" : "Best fits") : "All roles"}
         </p>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center justify-end gap-3">
+          <button type="button" aria-pressed={showFilters || anyFacet} onClick={() => setShowFilters((v) => !v)} className={cn("inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs max-sm:min-h-[44px]", showFilters || anyFacet ? "border-brand/40 bg-brand-soft text-brand-text" : "border-border text-muted hover:text-foreground")}>
+            <SlidersHorizontal className="size-3" /> Filters{activeFacets > 0 ? ` (${activeFacets})` : ""}
+          </button>
+          <button type="button" aria-pressed={showDupes} onClick={() => setShowDupes((v) => !v)} className={cn("inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs max-sm:min-h-[44px]", showDupes ? "border-brand/40 bg-brand-soft text-brand-text" : "border-border text-muted hover:text-foreground")}>
+            <Copy className="size-3" /> Duplicates ({dupeExtras.length})
+          </button>
           <div role="group" aria-label="Sort inbox" className="flex items-center gap-2 text-xs">
             <button type="button" aria-pressed={sortMode === "fit"} onClick={() => { setSortMode("fit"); setDefaultSaveFailed(false); }} className={cn("inline-flex items-center hover:text-foreground max-sm:min-h-[44px] max-sm:min-w-[44px] max-sm:justify-center", sortMode === "fit" ? "font-medium text-foreground" : "text-faint")}>Best fit</button>
             <button type="button" aria-pressed={sortMode === "newest"} onClick={() => { setSortMode("newest"); setDefaultSaveFailed(false); }} className={cn("inline-flex items-center hover:text-foreground max-sm:min-h-[44px] max-sm:min-w-[44px] max-sm:justify-center", sortMode === "newest" ? "font-medium text-foreground" : "text-faint")}>Newest</button>
@@ -452,6 +501,61 @@ export function InboxTriage({ inbox, ages = {} }: { inbox: InboxJob[]; ages?: Re
           )}
         </div>
       </div>
+
+      {(showFilters || anyFacet) && (
+        <div className="mt-3 rounded-2xl border border-border bg-surface/40 p-3">
+        <FacetChips
+          filters={filters}
+          setFilters={setFilters}
+          counts={counts}
+          resultCount={filtered.length}
+          totalCount={enriched.length - hiddenCount}
+        />
+        </div>
+      )}
+
+      {showDupes && (
+        <div className="mt-3 rounded-2xl border border-amber-500/30 bg-amber-500/5 p-4 text-sm">
+          {dupeGroups.length === 0 ? (
+            <p className="text-muted">No duplicate listings in your inbox.</p>
+          ) : (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-foreground">{dupeExtras.length} listing{dupeExtras.length === 1 ? " repeats" : "s repeat"} a job already in your inbox. The marked copy stays; the rest can go. Groups marked “titles differ” are worded differently across sites, so check them first.</p>
+                <button type="button" onClick={() => skipUrls(skippableJobs(dupeExtras, scoreByUrl), `Removed ${dupeExtras.length} duplicates`)} className="rounded-md bg-brand px-2.5 py-1 text-xs font-medium text-brand-foreground max-sm:min-h-[44px]">
+                  Remove {dupeExtras.length} duplicate{dupeExtras.length === 1 ? "" : "s"}
+                </button>
+              </div>
+              <ul className="mt-3 space-y-3">
+                {dupeGroups.map((group) => (
+                  <li key={group.id} className="rounded-lg border border-border bg-surface/60 p-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="font-medium text-foreground">
+                        {group.keep.company}
+                        {group.reworded && <span className="ml-2 rounded bg-amber-500/15 px-1.5 py-px text-[11px] font-medium text-amber-800 dark:text-amber-400">titles differ, check</span>}
+                      </p>
+                      <div className="flex items-center gap-2 text-xs">
+                        <button type="button" onClick={() => markNotDupe(group.id)} className="text-muted hover:text-foreground max-sm:min-h-[44px]">Not a duplicate</button>
+                        <button type="button" onClick={() => skipUrls(skippableJobs(group.extras, scoreByUrl), `Removed ${group.extras.length} from ${group.keep.company}`)} className="rounded-md border border-border px-2 py-0.5 font-medium text-foreground hover:border-brand/40 max-sm:min-h-[44px]">Remove {group.extras.length}</button>
+                      </div>
+                    </div>
+                    {[group.keep, ...group.extras].map((job) => (
+                      <p key={job.url} className="mt-1 flex items-center gap-2 text-xs">
+                        <span className={cn("shrink-0 rounded px-1.5 py-px font-medium", job === group.keep ? "bg-emerald-500/15 text-emerald-800 dark:text-emerald-400" : "bg-red-500/10 text-red-700 dark:text-red-400")}>{job === group.keep ? "keep" : "duplicate"}</span>
+                        <span className="min-w-0 flex-1 truncate">
+                          <span className="text-foreground">{job.role}</span>
+                          <span className="text-faint"> · </span>
+                          <a href={job.url} target="_blank" rel="noreferrer" className="text-muted hover:text-brand-text">{(() => { try { return new URL(job.url).hostname.replace(/^www\./, ""); } catch { return job.url; } })()}</a>
+                        </span>
+                      </p>
+                    ))}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+        </div>
+      )}
 
       {/* multi-select action bar */}
       {selected.size > 0 && (
@@ -477,7 +581,7 @@ export function InboxTriage({ inbox, ages = {} }: { inbox: InboxJob[]; ages?: Re
               index={index}
               cursor={cursor === index}
               job={e.job}
-              source={e.source}
+              source={e.site}
               age={e.age}
               reason={e.fit?.reason ?? ""}
               scored={scoreByUrl.get(e.job.url)}
@@ -487,6 +591,7 @@ export function InboxTriage({ inbox, ages = {} }: { inbox: InboxJob[]; ages?: Re
               onToggleSelect={() => toggleSelect(e.job.url)}
               onSave={() => save(e.job)}
               onSkip={() => skip(e.job)}
+              onEvaluateAnyway={() => startJob({ title: `Score · ${e.job.company}`, subtitle: e.job.role, kind: "evaluate", input: e.job.url, page: "/pipeline", evaluationSections: sections, evaluateAnyway: true })}
             />
           ))}
         </ul>
@@ -515,24 +620,6 @@ export function InboxTriage({ inbox, ages = {} }: { inbox: InboxJob[]; ages?: Re
       </div>
       <LinkedInPaste />
       <div hidden={inbox.length === 0}>
-      <FacetChips
-        within={within}
-        setWithin={setWithin}
-        sources={sources}
-        toggleSource={(s) => setSources((set) => { const n = new Set(set); n.has(s) ? n.delete(s) : n.add(s); return n; })}
-        seniorities={seniorities}
-        toggleSeniority={(s) => setSeniorities((set) => { const n = new Set(set); n.has(s) ? n.delete(s) : n.add(s); return n; })}
-        locQ={locQ}
-        setLocQ={setLocQ}
-        kw={kw}
-        setKw={setKw}
-        availSources={availSources}
-        availSeniorities={availSeniorities}
-        resultCount={filtered.length}
-        totalCount={enriched.length - hiddenCount}
-        anyActive={anyFacet}
-        onClear={() => { setWithin(null); setSources(new Set()); setSeniorities(new Set()); setLocQ(""); setKw(""); }}
-      />
       <p className="mt-3 text-xs text-faint">j and k move. s saves. x skips. Shift+X skips the checked rows.</p>
       </div>
 

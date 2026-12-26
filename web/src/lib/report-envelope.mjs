@@ -84,10 +84,40 @@ export function parseReportEnvelope(text) {
     return { ok: false, error: "The report has no markdown title — the output is incomplete." };
   }
   if (!/##\s*Machine Summary/i.test(markdown)) {
-    return { ok: false, error: "The report has no Machine Summary — the tracker row cannot be built from it." };
+    // The agent sometimes drops the YAML fence from an otherwise complete
+    // report. Throwing the whole paid-for report away over it helps nobody:
+    // rebuild the tracker fields from the report's own header instead.
+    const summary = machineSummaryFromHeader(markdown);
+    if (!summary) return { ok: false, error: "The report has no Machine Summary — the tracker row cannot be built from it." };
+    return { ok: true, markdown: `${markdown}\n\n${summary}` };
   }
 
   return { ok: true, markdown };
+}
+
+/**
+ * A minimal Machine Summary rebuilt from the report's title and header lines,
+ * or null when the title or a numeric score is missing.
+ * ponytail: only the tracker fields; the rest of the schema stays absent (null).
+ * @param {string} markdown
+ * @returns {string | null}
+ */
+export function machineSummaryFromHeader(markdown) {
+  const title = markdown.match(/^#\s+Evaluation:\s+(.+?)\s+(?:—|--|–|-)\s+(.+)$/m);
+  const header = (label) => markdown.match(new RegExp(`^\\*\\*${label}:\\*\\*[ \\t]*(.+)$`, "m"))?.[1].trim() ?? null;
+  const score = header("Score")?.match(/^(\d+(?:\.\d+)?)\s*\/\s*5\b/)?.[1];
+  if (!title || !score) return null;
+  const via = header("Via");
+  const fields = {
+    company: title[1].trim(),
+    role: title[2].trim(),
+    score: Number(score),
+    legitimacy_tier: header("Legitimacy"),
+    final_decision: header("Decision"),
+    via: via && !/^[—–-]+$/.test(via) ? via : null,
+  };
+  const yaml = Object.entries(fields).map(([k, v]) => `${k}: ${typeof v === "string" ? JSON.stringify(v) : v}`).join("\n");
+  return `## Machine Summary\n\n\`\`\`yaml\n# Rebuilt by the web app from the report header: the agent omitted this section.\n${yaml}\n\`\`\``;
 }
 
 /**

@@ -16,6 +16,8 @@ import { HeroGlow } from "@/components/hero-glow";
 import { Badge } from "@/components/ui/badge";
 import { CoverAnswers } from "@/components/jobs/cover-answers";
 import { JobResultActions } from "@/components/jobs/job-result-actions";
+import { EvaluateAnyway } from "@/components/jobs/evaluate-anyway";
+import { CoverLetterEditor } from "@/components/jobs/cover-pdf-button";
 
 export default function JobPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
@@ -62,6 +64,16 @@ export default function JobPage({ params }: { params: Promise<{ id: string }> })
       </section>
 
       {job.kind === "evaluate" && job.status === "done" && <JobResultActions key={job.id} job={job} query={query} />}
+      {job.kind === "evaluate" && job.status !== "running" && !gate && job.input && (
+        <div className="mt-4">
+          <EvaluateAnyway collapsed input={job.input} title={job.title} subtitle={job.subtitle} page={job.page} evaluationSections={job.evaluationSections} label={job.status === "done" ? "Evaluate anyway" : "Evaluate again"} anyway={job.status === "done"} />
+        </div>
+      )}
+      {job.kind === "cover" && job.status === "done" && job.text && job.input && (
+        <div className="mt-4">
+          <CoverLetterEditor key={job.id} n={job.input} draft={job.text} brief={job.brief} company={job.title.replace(/^Cover letter · /, "")} />
+        </div>
+      )}
 
       {gate && (
         <section aria-label="Evaluation needs review" className="mt-5 rounded-2xl border border-amber-500/30 bg-amber-500/5 p-5">
@@ -73,6 +85,17 @@ export default function JobPage({ params }: { params: Promise<{ id: string }> })
           <button type="button" onClick={() => window.dispatchEvent(new CustomEvent("co-assistant"))} className="mt-3 rounded-md border border-border bg-surface px-3 py-2 text-sm font-medium text-foreground transition-colors hover:bg-surface-hover">
             Open assistant to review
           </button>
+          {job.kind === "evaluate" && job.input && (
+            <EvaluateAnyway
+              input={job.input}
+              title={job.title}
+              subtitle={job.subtitle}
+              page={job.page}
+              evaluationSections={job.evaluationSections}
+              askAgency={gate.reason === "agency_confirmation"}
+              label={gate.reason === "agency_confirmation" ? "Confirm agency and evaluate" : "Evaluate anyway"}
+            />
+          )}
           {gate.legacy && (
             <details className="mt-3 text-sm text-muted">
               <summary className="cursor-pointer font-medium">Earlier run details</summary>

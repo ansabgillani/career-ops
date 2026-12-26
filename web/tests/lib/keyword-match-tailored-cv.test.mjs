@@ -49,6 +49,10 @@ test("keyword match scores the tailored CV when its HTML exists for the report",
     assert.ok(body.result.present.includes("Zorblax"), JSON.stringify(body.result));
     assert.equal(body.result.coveragePct, 100);
     assert.deepEqual(body.result.missing, []);
+    // The panel must say WHICH CV it scored, and what cv.md alone scored.
+    assert.equal(body.cv.kind, "tailored");
+    assert.equal(body.cv.file, "cv-jane-doe-acme-2026-01-01.html");
+    assert.equal(body.base.coveragePct, 0);
   } finally {
     for (const [key, value] of Object.entries(prev)) {
       if (value === undefined) delete process.env[key];

@@ -145,6 +145,9 @@ const ATTRIBUTION_STOP_WORDS = new Set([
   'to', 'vendor', 'vendors', 'with', 'wrote',
 ]);
 const METRIC_NOUNS = [
+  // Marketplace sides: without them "10,000+ consumers through LLM services"
+  // skips the uncounted noun and reads as the invented claim "10000 services".
+  'consumers', 'providers',
   'users', 'customers', 'clients', 'employees', 'engineers', 'teams', 'companies',
   'partners', 'organizations', 'organisations', 'brands', 'countries',
   'hours', 'days', 'weeks', 'months', 'years', 'minutes', 'seconds',
@@ -1555,7 +1558,9 @@ const LATEX_SKILL_ROW_RE = /^\s*(?:\\textbf\{(?:[^{}]|\{[^{}]*\})*\}\{: \})?\{((
 
 function skillTokens(text) {
   const tokens = [];
-  for (const piece of String(text).split(/[,;|•·]/)) {
+  // Parentheses group items too: "Python Backends (FastAPI, Django)" split on
+  // commas alone left "django)", a name no source contains, and blocked a true CV.
+  for (const piece of String(text).split(/[,;|•·()[\]]/)) {
     for (const part of piece.split(/\s+\b(?:and|or)\b\s+/i)) {
       const trimmed = part.replace(/^(?:and|or)\b\s+/i, '').trim();
       if (trimmed) tokens.push(trimmed);

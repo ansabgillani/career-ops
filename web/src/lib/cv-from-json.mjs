@@ -6,6 +6,8 @@ import { pathToFileURL } from "node:url";
 import { cvTemplateAbsolute } from "./run-prompts.mjs";
 import { atsPdfPath } from "./apply/ats-pdf.mjs";
 import { PAGE_FORMATS } from "./page-formats.mjs";
+import { flaggedClaims, dropFlagged, repairPrompt } from "./cv-fact-repair.mjs";
+import { extractJsonObject } from "./extract-json-object.mjs";
 
 async function loadCore(coreRoot, fileName) {
   const href = pathToFileURL(path.join(coreRoot, fileName)).href;
@@ -153,6 +155,7 @@ function structureWarnings(structure) {
  * @param {string} args.htmlPath
  * @param {string} args.finalPdf
  * @param {boolean} [args.ats]
+ * @param {((prompt: string) => Promise<string|null>)|null} [args.askAi] one-shot CLI call used to reword claims the fact gate would block
  * @returns {Promise<{ok: true, html: string, warnings: string[], ats: {html: string, finalPdf: string}|null, scratchDir?: string} | {ok: false, error: string}>}
  */
 export async function materializeTailoredCv({
@@ -165,6 +168,7 @@ export async function materializeTailoredCv({
   htmlPath,
   finalPdf,
   ats = false,
+  askAi = null,
 }) {
   if (envelope?.kind === "html" && typeof envelope.html === "string") {
     return { ok: true, html: envelope.html, warnings: [], ats: null };
@@ -248,6 +252,24 @@ export async function materializeTailoredCv({
         // Keep the first build. generate-pdf's fact gate still decides.
       }
     }
+
+    // The fact gate blocks reworded true facts it cannot read ("CI/CD tooling"
+    // for cv.md's "CI/CD pipelines"). Repair before generate-pdf's gate decides:
+    // the AI rewords only the flagged claims, then anything still flagged is
+    // dropped. Each attempt is re-checked by the same gate, so nothing unsourced
+    // gets through; the run ends in a PDF instead of an error.
+    const fixed = await repairBlockedClaims({ coreRoot, dataRoot, payload, html, askAi, rebuild: async (next) => {
+      fs.writeFileSync(scratch.json, JSON.stringify(next));
+      const rebuilt = await runNode(dataRoot, [path.join(coreRoot, "build-cv-html.mjs"), scratch.json, scratch.html, template]);
+      return rebuilt.ok ? fs.readFileSync(scratch.html, "utf8") : null;
+    } });
+    html = fixed.html;
+    if (fixed.payload !== payload) {
+      // The ATS variant below builds from `payload`, so it must carry the repair too.
+      for (const key of Object.keys(payload)) delete payload[key];
+      Object.assign(payload, fixed.payload);
+    }
+    warnings.push(...fixed.warnings);
 
     const report = reportPath(dataRoot, reportFile);
     if (report && fs.existsSync(/* turbopackIgnore: true */ report)) {
@@ -358,6 +380,64 @@ function clip(text, max = 160) {
  *
  * @returns {Promise<{warnings: string[]}>}
  */
+/**
+ * Up to one AI rewording pass, then removal passes, until the fact gate passes.
+ * Returns the payload and HTML to use; on any failure, the input unchanged.
+ */
+async function repairBlockedClaims({ coreRoot, dataRoot, payload, html, askAi, rebuild }) {
+  const warnings = [];
+  let check;
+  const gate = (text) => check.verifyFacts(text, {
+    sourcePaths: [path.join(dataRoot, "cv.md"), path.join(dataRoot, "article-digest.md")],
+    configPath: path.join(dataRoot, "config", "cv-facts.json"),
+  });
+  try {
+    check = await loadCore(coreRoot, "verify-cv-facts.mjs");
+    let claims = flaggedClaims(gate(html));
+    if (!claims.length) return { payload, html, warnings };
+    let current = payload;
+    let currentHtml = html;
+    let touched = false;
+    const build = (next) => { touched = true; return rebuild(next); };
+
+    if (askAi) {
+      const reply = await askAi(repairPrompt(current, claims)).catch(() => null);
+      const { obj } = reply ? extractJsonObject(reply) : { obj: null };
+      if (obj && typeof obj === "object" && !Array.isArray(obj) && Array.isArray(obj.experience)) {
+        const candidate = { ...obj, page_format: current.page_format };
+        const candidateHtml = await build(candidate);
+        if (candidateHtml) {
+          const left = flaggedClaims(gate(candidateHtml));
+          warnings.push(`Fact check repair: reworded ${claims.length - left.length} of ${claims.length} flagged claim(s) in cv.md's wording (${claims.map((c) => c.value).join("; ")}).`);
+          current = candidate;
+          currentHtml = candidateHtml;
+          claims = left;
+        }
+      }
+    }
+
+    // ponytail: bounded passes; a claim no text piece carries stays for generate-pdf to report.
+    for (let pass = 0; pass < 8 && claims.length; pass++) {
+      const next = structuredClone(current);
+      const removed = dropFlagged(check, next, claims);
+      if (!removed.length) break;
+      const nextHtml = await build(next);
+      if (!nextHtml) break;
+      warnings.push(`Fact check repair: removed text cv.md does not support (${claims.map((c) => c.value).join("; ")}): ${removed.map((r) => `"${clip(r)}"`).join(", ")}`);
+      current = next;
+      currentHtml = nextHtml;
+      claims = flaggedClaims(gate(currentHtml));
+    }
+    // A failed attempt may have left its own files in scratch; put back the build in use.
+    if (touched) currentHtml = (await rebuild(current)) ?? currentHtml;
+    return { payload: current, html: currentHtml, warnings };
+  } catch {
+    // Keep the first build. generate-pdf's fact gate still decides.
+    try { await rebuild(payload); } catch { /* the original scratch files stay */ }
+    return { payload, html, warnings: [] };
+  }
+}
+
 async function restoreDriftedBullets({ coreRoot, dataRoot, payload, html }) {
   const warnings = [];
   try {

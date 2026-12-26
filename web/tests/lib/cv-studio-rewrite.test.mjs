@@ -148,3 +148,14 @@ test("grok rewrites with the unfenced warning, claude without one, and other unf
   assert.deepEqual(gate("claude", "Claude Code"), { run: true, warning: null });
   assert.deepEqual(gate("gemini", "Gemini CLI"), { run: false, warning: null });
 });
+
+test("polish and suggest prompts carry their data, and parseRewrites returns every distinct bullet", async () => {
+  const { buildPolishPrompt, buildSuggestPrompt, parseRewrites } = await import("../../src/lib/cv-studio/rewrite.mjs");
+  const polish = buildPolishPrompt({ text: "did the on-call", examples: ["Built X"] });
+  assert.match(polish, /Keep every fact/);
+  assert.match(polish, /"did the on-call"/);
+  const suggest = buildSuggestPrompt({ role: "Acme", evidence: ["Ran deploys"], missing: ["CI/CD"] });
+  assert.match(suggest, /\["CI\/CD"\]/);
+  assert.match(suggest, /\["Ran deploys"\]/);
+  assert.deepEqual(parseRewrites('{"bullet": "<the rewritten bullet>"} {"bullet": "A"} {"bullet": "B"} {"bullet": "A"}'), ["A", "B"]);
+});

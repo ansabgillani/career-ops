@@ -1,6 +1,7 @@
 import { coreProfileEnv } from "@/lib/core/profile-path.mjs";
 import { execFile } from "node:child_process";
 import fs from "node:fs";
+import path from "node:path";
 import { careerOpsRoot, rootScript, findReportFile, pdfPathStatusForReport } from "@/lib/career-ops";
 import { resolveCodeRoot } from "@/lib/core/code-root.mjs";
 import { tailoredCvForKeywordMatch } from "@/lib/keyword-match-cv.mjs";
@@ -30,9 +31,33 @@ export async function GET(req: Request) {
 
   const indexed = await pdfPathStatusForReport(id);
   const cvPath = indexed.status === "found" ? tailoredCvForKeywordMatch(indexed.path) : null;
-  const args = [script, file, "--json"];
-  if (cvPath) args.push("--cv", cvPath);
+  const run = (cv: string | null) => matchJson([script, file, "--json", ...(cv ? ["--cv", cv] : [])]);
 
+  // With a tailored CV, cv.md is scored too, so the panel can show what
+  // tailoring added and what it dropped. Without one, cv.md is all there is.
+  const [main, base] = await Promise.all([run(cvPath), cvPath ? run(null) : Promise.resolve(null)]);
+  if (!main.json) {
+    // The common miss is a report with no `## Keywords extracted` block — older
+    // reports and any written before that block existed. The script says so on
+    // stderr and exits nonzero, and it is a fact about the REPORT rather than a
+    // failure, so it gets its own reason instead of a generic error.
+    const noKeywords = /keywords extracted/i.test(main.stderr);
+    return Response.json({
+      available: false,
+      reason: noKeywords ? "no-keywords" : main.failed ? "failed" : "unparseable",
+      result: null,
+    });
+  }
+  return Response.json({
+    available: true,
+    reason: null,
+    result: main.json,
+    cv: { kind: cvPath ? "tailored" : "base", file: cvPath ? path.basename(cvPath) : "cv.md" },
+    base: base?.json ?? null,
+  });
+}
+
+async function matchJson(args: string[]): Promise<{ json: Record<string, unknown> | null; stderr: string; failed: boolean }> {
   const { stdout, stderr, failed } = await new Promise<{ stdout: string; stderr: string; failed: boolean }>((resolve) => {
     // process.execPath + windowsHide: see api/doctor/route.ts. A stale inherited
     // console kills every child with 0xC0000142 on Windows. Never inherit one.
@@ -43,21 +68,11 @@ export async function GET(req: Request) {
       (err, out, errOut) => resolve({ stdout: out || "", stderr: errOut || "", failed: Boolean(err) }),
     );
   });
-
   try {
     const start = stdout.indexOf("{");
     if (start < 0) throw new Error("no JSON");
-    return Response.json({ available: true, reason: null, result: JSON.parse(stdout.slice(start)) });
+    return { json: JSON.parse(stdout.slice(start)), stderr, failed };
   } catch {
-    // The common miss is a report with no `## Keywords extracted` block — older
-    // reports and any written before that block existed. The script says so on
-    // stderr and exits nonzero, and it is a fact about the REPORT rather than a
-    // failure, so it gets its own reason instead of a generic error.
-    const noKeywords = /keywords extracted/i.test(stderr);
-    return Response.json({
-      available: false,
-      reason: noKeywords ? "no-keywords" : failed ? "failed" : "unparseable",
-      result: null,
-    });
+    return { json: null, stderr, failed };
   }
 }

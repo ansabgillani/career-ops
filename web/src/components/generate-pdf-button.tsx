@@ -7,7 +7,7 @@ import { FileDown, Loader2, FileText, RotateCcw, SlidersHorizontal, TriangleAler
 import { useJobs } from "@/components/jobs/job-store";
 import { CostBadge } from "@/components/cost/cost-badge";
 import { CvPdfFileActions } from "@/components/cv-pdf-file-actions";
-import { pdfButtonState, pdfJobRefreshesReport, type PdfFailure } from "@/lib/pdf-button-state.mjs";
+import { isPageOverflow, pdfButtonState, pdfJobRefreshesReport, type PdfFailure } from "@/lib/pdf-button-state.mjs";
 import { pipelineQuery } from "@/lib/pipeline-navigation.mjs";
 
 const quietPill =
@@ -19,16 +19,18 @@ export function GeneratePdfButton({ n, company, onDisk }: { n: string; company: 
   const { jobs, startJob } = useJobs();
   const router = useRouter();
   const listQuery = pipelineQuery(useSearchParams().toString());
+  const jobQuery = listQuery ? `?${listQuery}` : "";
+  const studioHref = `/pipeline/${encodeURIComponent(n)}/cv-studio${jobQuery}`;
   useEffect(() => {
+    // Human review before the CV is sent: a finished run opens the Studio,
+    // where the user edits, adds bullets or keywords, and saves for apply.
     const onDone = (event: Event) => {
       const detail = event instanceof CustomEvent ? event.detail : null;
-      if (pdfJobRefreshesReport(detail, n)) router.refresh();
+      if (pdfJobRefreshesReport(detail, n)) router.push(detail.overflow ? `${studioHref}${jobQuery ? "&" : "?"}trim=1` : studioHref);
     };
     window.addEventListener("co-job-done", onDone);
     return () => window.removeEventListener("co-job-done", onDone);
-  }, [n, router]);
-  const jobQuery = listQuery ? `?${listQuery}` : "";
-  const studioHref = `/pipeline/${encodeURIComponent(n)}/cv-studio${jobQuery}`;
+  }, [n, router, studioHref, jobQuery]);
   const viewHref = `/api/cv-pdf?n=${encodeURIComponent(n)}&company=${encodeURIComponent(company)}`;
   const job = useMemo(
     () => jobs.filter((j) => j.kind === "pdf" && j.input === n).sort((a, b) => b.startedAt - a.startedAt)[0],
@@ -71,7 +73,7 @@ export function GeneratePdfButton({ n, company, onDisk }: { n: string; company: 
         >
           <RotateCcw className="size-3" />
         </button>
-        <FailureNote failure={state.failure} jobQuery={jobQuery} />
+        <FailureNote failure={state.failure} jobQuery={jobQuery} studioHref={studioHref} />
       </span>
     );
 
@@ -88,13 +90,23 @@ export function GeneratePdfButton({ n, company, onDisk }: { n: string; company: 
         <FileDown className="size-3.5" /> Generate tailored CV (PDF)
       </button>
       <CostBadge kind="spend" size="xs" />
-      <FailureNote failure={state.failure} jobQuery={jobQuery} />
+      <FailureNote failure={state.failure} jobQuery={jobQuery} studioHref={studioHref} />
     </span>
   );
 }
 
-function FailureNote({ failure, jobQuery }: { failure: PdfFailure; jobQuery: string }) {
+function FailureNote({ failure, jobQuery, studioHref }: { failure: PdfFailure; jobQuery: string; studioHref: string }) {
   if (!failure) return null;
+  if (isPageOverflow(failure.reason))
+    return (
+      <span role="alert" className="inline-flex max-w-md items-start gap-1 text-xs text-red-700 dark:text-red-400">
+        <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />
+        <span>
+          CV not generated. {failure.reason}{" "}
+          <Link href={`${studioHref}${jobQuery ? "&" : "?"}trim=1`} className="font-medium underline">Trim it in CV Studio</Link>
+        </span>
+      </span>
+    );
   return (
     <Link
       href={`/jobs/${failure.jobId}${jobQuery}`}

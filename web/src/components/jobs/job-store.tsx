@@ -5,6 +5,7 @@ import { scoreTone } from "@/lib/format";
 import { resolveCliId } from "@/lib/saved-cli";
 import { createWorkerFeedback } from "@/lib/worker-feedback.mjs";
 import { readJobStream } from "@/lib/job-stream.mjs";
+import { isPageOverflow } from "@/lib/pdf-button-state.mjs";
 import { createJobsPersister, restoreStoredJobs, saveJobsAfterOpen } from "@/lib/jobs-persist.mjs";
 import type { EVALUATION_GATE_REASONS } from "@/lib/evaluation-gate.mjs";
 import { createRunSlots, DEFAULT_MAX_PARALLEL_RUNS, MAX_PARALLEL_RUNS_KEY, parseMaxParallelRuns } from "@/lib/run-slots.mjs";
@@ -35,9 +36,14 @@ export type Job = {
   reportN?: number | null;
   startedAt: number;
   endedAt?: number;
+  // Background workers (run-hub.mjs): what started it, so a reload can start
+  // a still-queued job again, and whether the server already owns it, so a
+  // reload re-attaches instead of starting it twice.
+  runOpts?: StartOpts;
+  serverRun?: boolean;
 };
 
-type StartOpts = { title: string; subtitle?: string; kind: string; input: string; page?: string; batchId?: string; brief?: Record<string, string>; evaluationSections?: string[] };
+export type StartOpts = { title: string; subtitle?: string; kind: string; input: string; page?: string; batchId?: string; brief?: Record<string, string>; evaluationSections?: string[]; evaluateAnyway?: boolean; notes?: string; agency?: string };
 
 type Ctx = {
   jobs: Job[];
@@ -63,6 +69,15 @@ function maxParallelRuns(): number {
     return DEFAULT_MAX_PARALLEL_RUNS;
   }
 }
+// A dropped stream whose worker may still be running on the server.
+const LOST_CONNECTION = /^(Connection error|Connection ended before the server confirmed completion|Interrupted\. Check the pipeline)/;
+// Set while the page unloads, so its aborted streams are not recorded as failures.
+let pageLeaving = false;
+if (typeof window !== "undefined") {
+  window.addEventListener("pagehide", () => { pageLeaving = true; });
+  window.addEventListener("pageshow", () => { pageLeaving = false; });
+}
+
 // One pool per tab, shared by every JobsProvider render.
 const runSlots = createRunSlots(maxParallelRuns);
 
@@ -101,7 +116,14 @@ export function JobsProvider({ children }: { children: React.ReactNode }) {
     try {
       const raw = localStorage.getItem(JOBS_KEY);
       const arr = raw ? JSON.parse(raw) : null;
-      if (Array.isArray(arr)) setJobs(restoreStoredJobs(arr, Date.now()));
+      if (Array.isArray(arr)) {
+        const restored: Job[] = restoreStoredJobs(arr, Date.now());
+        setJobs(restored);
+        // Workers run on the server, not in this page: pick the running ones back up.
+        for (const j of restored) {
+          if (j.status === "running" && j.runOpts) resumeRef.current?.(j);
+        }
+      }
     } catch {
       /* ignore */
     }
@@ -137,36 +159,22 @@ export function JobsProvider({ children }: { children: React.ReactNode }) {
     saveJobsAfterOpen(persister.current, ready, jobs);
   }, [jobs, ready]);
 
+  const jobsRef = useRef<Job[]>([]);
+  jobsRef.current = jobs;
   const patch = useCallback((id: string, fn: (j: Job) => Job) => {
     setJobs((js) => js.map((j) => (j.id === id ? fn(j) : j)));
   }, []);
 
-  const startJob = useCallback(
-    (opts: StartOpts): string | null => {
-      const id = `job-${Date.now()}-${seq.current++}`;
-      const job: Job = {
-        id,
-        title: opts.title,
-        subtitle: opts.subtitle,
-        page: opts.page,
-        input: opts.input,
-        kind: opts.kind,
-        evaluationSections: opts.evaluationSections ? [...opts.evaluationSections] : undefined,
-        brief: opts.brief ? { ...opts.brief } : undefined,
-        batchId: opts.batchId,
-        status: "running",
-        steps: [{ kind: "status", label: "Starting…", ts: Date.now() }],
-        text: "",
-        startedAt: Date.now(),
-      };
-      setJobs((js) => [job, ...js]);
-
+  const runJob = useCallback(
+    (job: Job, opts: StartOpts, attach: boolean) => {
+      const id = job.id;
       // Declared before resolveCliId() so its stale-CLI notice lands in the log
       // sent to /api/runs/save, not only in the live job.
       const steps: JobStep[] = [];
       (async () => {
         // Heavy runs wait for a free slot (run-slots.mjs), so a shortlist does
-        // not start every evaluation at once.
+        // not start every evaluation at once. A re-attached run takes one too,
+        // so new runs still respect the limit after a reload.
         const release = await runSlots.acquire(opts.kind, (position) => {
           const step: JobStep = { kind: "status", label: `Queued: ${position} waiting (at most ${maxParallelRuns()} at once)`, ts: Date.now() };
           steps.push(step);
@@ -179,13 +187,7 @@ export function JobsProvider({ children }: { children: React.ReactNode }) {
           return;
         }
         try {
-          // resolveCliId() validates the saved id against what is installed; a
-          // bare readSavedCliId() here would short-circuit that check and launch
-          // a run against an uninstalled CLI (#4012).
-          // A stale saved id is replaced silently otherwise — name the switch in
-          // the job log so a transient "not installed" can't rewrite the user's
-          // choice without a record.
-          const cliId = await resolveCliId((stale, replacement) => {
+          const cliId = attach ? "attached" : await resolveCliId((stale, replacement) => {
             const label = replacement
               ? `Saved CLI '${stale}' is not installed — using '${replacement}'`
               : `Saved CLI '${stale}' is not installed`;
@@ -210,7 +212,9 @@ export function JobsProvider({ children }: { children: React.ReactNode }) {
           let doneReportN: number | null = null;
           let finished = false;
           const finish = (status: "done" | "error" | "gated", lastLabel?: string, gate?: JobGate) => {
-            if (finished) return;
+            // The page is going away: the worker keeps running on the server and
+            // the next page re-attaches, so do not record this as a failure.
+            if (finished || pageLeaving) return;
             finished = true;
             feedback.current?.push({ ...job, status });
             const result = status === "done" ? parseVerdict(verdictLine || text) : undefined;
@@ -238,34 +242,66 @@ export function JobsProvider({ children }: { children: React.ReactNode }) {
                 window.dispatchEvent(new CustomEvent("co-job-done", { detail: { kind: opts.kind, input: opts.input } }));
               }
             }
+            // A CV over its page budget still has its HTML kept: open the Studio to trim it.
+            if (status === "error" && typeof window !== "undefined" && opts.kind === "pdf" && isPageOverflow(lastLabel)) {
+              window.dispatchEvent(new CustomEvent("co-job-done", { detail: { kind: opts.kind, input: opts.input, overflow: true } }));
+            }
+          };
+
+          const onProgress = (ev: { type: "tool"; name: string } | { type: "status"; label: string } | { type: "text"; text: string }) => {
+            if (ev.type === "tool") {
+              steps.push({ kind: "tool", label: ev.name, ts: Date.now() });
+              patch(id, (j) => ({ ...j, steps: [...j.steps, { kind: "tool", label: ev.name, ts: Date.now() }] }));
+            } else if (ev.type === "status") {
+              steps.push({ kind: "status", label: ev.label, ts: Date.now() });
+              patch(id, (j) => ({ ...j, steps: [...j.steps, { kind: "status", label: ev.label, ts: Date.now() }] }));
+            } else if (ev.type === "text") {
+              const full = text + ev.text;
+              const vm = full.match(/VERDICT:[^\n]*/i);
+              if (vm) verdictLine = vm[0];
+              text = full.slice(-8000);
+              patch(id, (j) => ({ ...j, text }));
+            }
           };
 
           try {
-            const res = await fetch("/api/run", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ kind: opts.kind, input: opts.input, cliId, brief: opts.brief, evaluationSections: opts.evaluationSections }),
-            });
-            if (!res.ok || !res.body) {
-              const e = await res.json().catch(() => ({}));
-              finish("error", e.error || "Failed to start");
-              return;
-            }
-            const completion = await readJobStream(res.body, (ev) => {
-              if (ev.type === "tool") {
-                steps.push({ kind: "tool", label: ev.name, ts: Date.now() });
-                patch(id, (j) => ({ ...j, steps: [...j.steps, { kind: "tool", label: ev.name, ts: Date.now() }] }));
-              } else if (ev.type === "status") {
-                steps.push({ kind: "status", label: ev.label, ts: Date.now() });
-                patch(id, (j) => ({ ...j, steps: [...j.steps, { kind: "status", label: ev.label, ts: Date.now() }] }));
-              } else if (ev.type === "text") {
-                const full = text + ev.text;
-                const vm = full.match(/VERDICT:[^\n]*/i);
-                if (vm) verdictLine = vm[0];
-                text = full.slice(-8000);
-                patch(id, (j) => ({ ...j, text }));
+            let attachNow = attach;
+            let completion: Awaited<ReturnType<typeof readJobStream>> | null = null;
+            for (let tries = 0; ; tries++) {
+              if (!attachNow) patch(id, (j) => ({ ...j, serverRun: true }));
+              let res: Response | null = null;
+              try {
+                res = attachNow
+                  ? await fetch(`/api/run?id=${encodeURIComponent(id)}`)
+                  : await fetch("/api/run", {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({ jobId: id, kind: opts.kind, input: opts.input, cliId, brief: opts.brief, evaluationSections: opts.evaluationSections, evaluateAnyway: opts.evaluateAnyway, notes: opts.notes, agency: opts.agency }),
+                    });
+              } catch {
+                completion = { status: "error", message: "Connection error" };
               }
-            });
+              if (res && attachNow && res.status === 404) {
+                finish("error", "Interrupted: the local server restarted before this worker finished. Run it again.");
+                return;
+              }
+              if (res && (!res.ok || !res.body)) {
+                const e = await res.json().catch(() => ({}));
+                finish("error", e.error || "Failed to start");
+                return;
+              }
+              if (res?.body) completion = await readJobStream(res.body, onProgress);
+              // The connection dropped but the worker lives on the server: re-attach.
+              const lost = completion?.status === "error" && LOST_CONNECTION.test(completion.message);
+              if (!lost || tries >= 5 || pageLeaving || removed.current.has(id)) break;
+              await new Promise((r) => setTimeout(r, 2000));
+              attachNow = true;
+              text = "";
+              verdictLine = "";
+              steps.length = 0;
+              patch(id, (j) => ({ ...j, text: "", steps: [{ kind: "status", label: "Reconnecting to the worker…", ts: Date.now() }] }));
+            }
+            if (!completion) return;
             if (completion.status === "error") {
               finish("error", completion.message);
               return;
@@ -289,14 +325,51 @@ export function JobsProvider({ children }: { children: React.ReactNode }) {
           release();
         }
       })();
+    },
+    [patch],
+  );
+  const resumeRef = useRef<((job: Job) => void) | null>(null);
+  resumeRef.current = (job: Job) => {
+    if (!job.runOpts) return;
+    if (job.serverRun) {
+      // The replay starts from the first event, so start the log over.
+      patch(job.id, (j) => ({ ...j, text: "", steps: [{ kind: "status", label: "Re-attached to the running worker", ts: Date.now() }] }));
+    }
+    runJob(job, job.runOpts, Boolean(job.serverRun));
+  };
+
+  const startJob = useCallback(
+    (opts: StartOpts): string | null => {
+      const id = `job-${Date.now()}-${seq.current++}`;
+      const job: Job = {
+        id,
+        title: opts.title,
+        subtitle: opts.subtitle,
+        page: opts.page,
+        input: opts.input,
+        kind: opts.kind,
+        evaluationSections: opts.evaluationSections ? [...opts.evaluationSections] : undefined,
+        brief: opts.brief ? { ...opts.brief } : undefined,
+        batchId: opts.batchId,
+        runOpts: opts,
+        status: "running",
+        steps: [{ kind: "status", label: "Starting…", ts: Date.now() }],
+        text: "",
+        startedAt: Date.now(),
+      };
+      setJobs((js) => [job, ...js]);
+      runJob(job, opts, false);
 
       return id;
     },
-    [patch],
+    [runJob],
   );
 
   const removeJob = useCallback((id: string) => {
     removed.current.add(id);
+    // Dismissing a running worker is the one way to stop it now that reloads don't.
+    const target = jobsRef.current.find((j) => j.id === id);
+    if (target?.status === "running" && target.serverRun) fetch(`/api/run?id=${encodeURIComponent(id)}`, { method: "DELETE" }).catch(() => {});
     setJobs((js) => js.filter((j) => j.id !== id));
   }, []);
   const clearFinished = useCallback(() => setJobs((js) => js.filter((j) => j.status === "running")), []);

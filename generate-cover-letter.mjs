@@ -596,6 +596,7 @@ Usage:
                   {NNN}-{company}-cover-{candidate}-{date}.pdf
   --max-pages     Preferred letter length in pages (default: ${DEFAULT_COVER_MAX_PAGES})
   --strict-pages  Fail instead of warning when the letter is longer than --max-pages
+  --skip-fact-check  Render without the fact gate (local patch: the web's confirmed save)
 `;
 
 /**
@@ -623,6 +624,7 @@ export function parseCoverArgs(argv) {
         report:         { type: "string" },
         "max-pages":    { type: "string" },
         "strict-pages": { type: "boolean" },
+        "skip-fact-check": { type: "boolean" },
         help:           { type: "boolean", short: "h" },
       },
       strict: true,
@@ -664,6 +666,7 @@ export function parseCoverArgs(argv) {
       report: values.report,
       maxPages,
       strictPages: Boolean(values["strict-pages"]),
+      skipFactCheck: Boolean(values["skip-fact-check"]),
     },
   };
 }
@@ -717,7 +720,9 @@ async function main() {
       label: "cover letter",
       planTexts: letterInputTexts(payload),
     };
-    const factCheck = assertFacts(html, factOptions);
+    // Local patch: the web passes this only after the user saw the flagged claims.
+    if (args.skipFactCheck) console.error("Fact check skipped (--skip-fact-check).");
+    const factCheck = args.skipFactCheck ? { verdict: "pass" } : assertFacts(html, factOptions);
     // Ahead of the verdict, because it qualifies it: with no config the phrase
     // lists are empty, so a silent gate here covers metrics and facts only.
     if (factCheck.configMissing) {
@@ -752,7 +757,7 @@ async function main() {
     // spell out a phrase the draft hid, as `self–starter` prints as
     // `self-starter`. A forbidden one stops here. Anything advisory is reported,
     // unless the check above already named it.
-    const printedWarnings = newFactWarnings(factCheck, assertFacts(printed, factOptions));
+    const printedWarnings = args.skipFactCheck ? null : newFactWarnings(factCheck, assertFacts(printed, factOptions));
     if (printedWarnings) {
       console.error(`CV fact check warning: cover letter`);
       printFactWarnings(printedWarnings, console.error);

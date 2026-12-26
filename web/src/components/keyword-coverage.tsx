@@ -78,9 +78,16 @@ export function KeywordCoverage({ reportId }: { reportId: string }) {
           {model.coveragePct === null ? "—" : `${model.coveragePct}%`}
         </span>
         <span className="text-sm text-muted">
-          {model.presentCount} of {model.total} JD keyword{model.total === 1 ? "" : "s"} found in your CV
+          {model.presentCount} of {model.total} JD keyword{model.total === 1 ? "" : "s"} found in{" "}
+          {model.cvKind === "tailored" ? "the tailored CV" : "cv.md"}
+          {model.baseCoveragePct !== null && ` (cv.md alone: ${model.baseCoveragePct}%)`}
         </span>
       </div>
+      <p className="mt-1 text-xs text-faint">
+        {model.cvKind === "tailored"
+          ? `Scored: ${model.cvFile}`
+          : "No tailored CV for this report yet, so this scores cv.md. Generate the PDF to score the tailored CV."}
+      </p>
 
       <div className="mt-4 grid gap-3">
         {model.tiers.map((tier) =>
@@ -94,7 +101,7 @@ export function KeywordCoverage({ reportId }: { reportId: string }) {
                   <li
                     key={`${i}:${term}`}
                     className={
-                      tier.key === "missing"
+                      tier.key === "missing" || tier.key === "dropped"
                         ? "rounded-full border border-dashed border-border px-2.5 py-1 text-xs text-muted"
                         : "rounded-full border border-border bg-surface px-2.5 py-1 text-xs text-foreground"
                     }

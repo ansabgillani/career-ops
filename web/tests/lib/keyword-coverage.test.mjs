@@ -3,7 +3,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { splitTiers, coverageModel, coverageBand } from "../../src/lib/keyword-coverage.mjs";
+import { splitTiers, coverageModel, coverageBand, tailoringDelta } from "../../src/lib/keyword-coverage.mjs";
 
 // The shape emitted by older core versions.
 const REAL = {
@@ -69,4 +69,24 @@ test("a real payload round-trips into the model", () => {
   assert.equal(m.presentCount, 5);
   assert.equal(m.coveragePct, 56);
   assert.equal(coverageBand(m.coveragePct), "mid");
+});
+
+test("tailoringDelta lists keywords tailoring added and dropped", () => {
+  const [gained, dropped] = tailoringDelta({ present: ["Python", "GCP"] }, { present: ["Python", "customer-facing"] });
+  assert.deepEqual(gained.terms, ["GCP"]);
+  assert.deepEqual(dropped.terms, ["customer-facing"]);
+  assert.deepEqual(tailoringDelta({ present: ["Python"] }, null), []);
+});
+
+test("coverageModel labels a tailored score and carries the cv.md baseline", () => {
+  const m = coverageModel({
+    available: true,
+    result: { total: 2, presentCount: 2, coveragePct: 100, present: ["a", "b"], missing: [] },
+    cv: { kind: "tailored", file: "cv-x.html" },
+    base: { total: 2, presentCount: 1, coveragePct: 50, present: ["a"], missing: ["b"] },
+  });
+  assert.equal(m.cvKind, "tailored");
+  assert.equal(m.cvFile, "cv-x.html");
+  assert.equal(m.baseCoveragePct, 50);
+  assert.deepEqual(m.tiers.find((t) => t.key === "gained").terms, ["b"]);
 });

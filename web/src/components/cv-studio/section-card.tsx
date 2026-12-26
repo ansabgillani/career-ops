@@ -5,15 +5,75 @@ import { ArrowDown, ArrowUp, Eye, EyeOff, Loader2, Pencil, Plus, Sparkles, Trian
 import { readSavedCliId } from "@/lib/saved-cli";
 import { cn } from "@/lib/cn";
 import { arrange } from "@/lib/cv-studio/html-blocks.mjs";
-import { bulletShown, restoredId, wordDiff, type StudioAction, type StudioBullet, type StudioEdits, type StudioItem, type StudioSection } from "@/lib/cv-studio/studio.mjs";
+import { bulletShown, extrasOf, restoredId, wordDiff, type StudioAction, type StudioBullet, type StudioEdits, type StudioItem, type StudioSection } from "@/lib/cv-studio/studio.mjs";
 
 type Dispatch = (a: StudioAction) => void;
 /** A bullet the tailor dropped and the user added back; `index` points into the item's `restorable`. */
 type AddedRow = { id: string; index: number; text: string };
+/** A bullet the user wrote; `own` index points into `edits.extra[item.id]`. */
+type OwnRow = { id: string; own: number; text: string };
+
+/** The report's job keywords that `text` contains, so the coverage meter counts the user's own words. */
+export async function keywordsFor(n: string, text: string): Promise<string[]> {
+  return fetch(`/api/cv-studio/${encodeURIComponent(n)}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ op: "keywords", text }) })
+    .then((r) => (r.ok ? (r.json() as Promise<{ keywords: string[] }>) : { keywords: [] }))
+    .then((b) => b.keywords, () => []);
+}
+
+/** One-line or multi-line input that hands its trimmed text to `onAdd`, then clears. */
+function AddForm({ label, placeholder, multiline, onAdd }: { label: string; placeholder: string; multiline?: boolean; onAdd: (text: string) => Promise<void> }) {
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const submit = async () => {
+    if (busy || !text.trim()) return;
+    setBusy(true);
+    await onAdd(text.trim());
+    setBusy(false);
+    setText("");
+    setOpen(false);
+  };
+  if (!open)
+    return (
+      <button type="button" onClick={() => setOpen(true)} className="mt-1.5 inline-flex items-center gap-1 rounded-full border border-dashed border-border px-2.5 py-0.5 text-xs text-muted hover:border-brand/40 hover:text-brand-text">
+        <Plus className="size-3" /> {label}
+      </button>
+    );
+  const field = "w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm text-foreground focus:border-brand focus:outline-none";
+  const keys = (e: React.KeyboardEvent) => {
+    if (e.key === "Enter" && (!multiline || e.metaKey || e.ctrlKey)) { e.preventDefault(); submit(); }
+    if (e.key === "Escape") setOpen(false);
+  };
+  return (
+    <div className="mt-1.5">
+      {multiline
+        ? <textarea autoFocus rows={3} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={keys} placeholder={placeholder} aria-label={label} className={field} />
+        : <input autoFocus value={text} onChange={(e) => setText(e.target.value)} onKeyDown={keys} placeholder={placeholder} aria-label={label} className={field} />}
+      <div className="mt-1.5 flex items-center gap-2">
+        <button type="button" disabled={busy || !text.trim()} onClick={submit} className="rounded-full bg-brand px-3 py-0.5 text-xs font-medium text-brand-foreground disabled:opacity-60">Add</button>
+        <button type="button" onClick={() => setOpen(false)} className="rounded-full px-3 py-0.5 text-xs text-muted hover:text-foreground">Cancel</button>
+        <span className="text-[11px] text-faint">Used as you write it, with no fact check. Make sure it is true.</span>
+      </div>
+    </div>
+  );
+}
 
 // Below this overlap a word diff is mostly red and green; the original reads better as its own line.
 const REWRITE_FLOOR = 0.45;
-type Common = { n: string; edits: StudioEdits; hidden: Set<string>; dispatch: Dispatch };
+type Common = { n: string; edits: StudioEdits; hidden: Set<string>; dispatch: Dispatch; missing: string[] };
+
+/** POST to the Studio's AI route; the error message the route gives, or a generic one. */
+async function askAi<T>(n: string, body: object): Promise<{ ok: true; data: T } | { ok: false; error: string }> {
+  const cliId = readSavedCliId();
+  if (!cliId) return { ok: false, error: "No AI CLI is set up. Choose one in Config." };
+  try {
+    const r = await fetch(`/api/cv-studio/${encodeURIComponent(n)}/rewrite`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...body, cliId }) });
+    const data = (await r.json().catch(() => ({}))) as T & { error?: string };
+    return r.ok ? { ok: true, data } : { ok: false, error: data.error ?? "The AI request failed." };
+  } catch {
+    return { ok: false, error: "The AI request failed. Is the dashboard still running?" };
+  }
+}
 
 const iconButton = "inline-flex size-7 items-center justify-center rounded-md text-faint transition-colors hover:bg-surface-hover hover:text-foreground disabled:opacity-30 max-sm:size-11";
 
@@ -50,6 +110,7 @@ export function SectionCard({ section, siblings, first, last, ...common }: Commo
         <HideButton id={section.id} hidden={isHidden} dispatch={dispatch} label={`${section.title} section`} />
       </header>
       {!isHidden && section.kind === "competencies" && (
+        <>
         <div className="mt-2 flex flex-wrap gap-1.5">
           {items.map((t) => (
             <button
@@ -61,7 +122,17 @@ export function SectionCard({ section, siblings, first, last, ...common }: Commo
               {t.label}
             </button>
           ))}
+          {extrasOf(edits, section.id).map((t) => (
+            <span key={t.id} className="inline-flex items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/10 py-0.5 pl-2.5 pr-1 text-xs text-foreground">
+              {t.text}
+              <button type="button" aria-label={`Remove ${t.text}`} onClick={() => dispatch({ type: "remove", parent: section.id, index: t.index })} className="rounded-full px-1 text-faint hover:text-foreground">
+                ×
+              </button>
+            </span>
+          ))}
         </div>
+        <AddForm label="Add keyword" placeholder="e.g. CI/CD" onAdd={async (text) => dispatch({ type: "add", parent: section.id, text, keywords: await keywordsFor(common.n, text) })} />
+        </>
       )}
       {!isHidden && section.kind !== "competencies" && (
         <div className="mt-1 divide-y divide-border/60">
@@ -80,7 +151,8 @@ function ItemBlock({ item, section, siblings, first, last, ...common }: Common &
   const restored = edits.restored[item.id] ?? [];
   // Added-back bullets join the tailored ones in one ordered list, so they move like any other.
   const added: AddedRow[] = restored.filter((idx) => item.restorable[idx]).map((idx) => ({ id: restoredId(item.id, idx), index: idx, text: item.restorable[idx].text }));
-  const rows = arrange([...item.bullets, ...added] as (StudioBullet | AddedRow)[], edits.order[item.id]);
+  const own: OwnRow[] = item.kind === "entry" ? extrasOf(edits, item.id).map((e) => ({ id: e.id, own: e.index, text: e.text })) : [];
+  const rows = arrange([...item.bullets, ...added, ...own] as (StudioBullet | AddedRow | OwnRow)[], edits.order[item.id]);
   const rowIds = rows.map((r) => r.id);
   const movable = item.kind === "entry";
   const showHeader = item.kind === "entry";
@@ -96,7 +168,9 @@ function ItemBlock({ item, section, siblings, first, last, ...common }: Common &
       {!isHidden && (
         <ul className="mt-1 space-y-1.5">
           {rows.map((b, k) =>
-            "index" in b ? (
+            "own" in b ? (
+              <OwnBulletRow key={b.id} row={b} parent={item.id} siblings={rowIds} first={k === 0} last={k === rows.length - 1} n={common.n} dispatch={dispatch} />
+            ) : "index" in b ? (
               <li key={b.id} data-bullet={b.id} className="flex items-start gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/5 px-3 py-2 text-sm">
                 <span className="flex-1 text-foreground">{b.text}</span>
                 {movable && <MoveButtons parent={item.id} id={b.id} siblings={rowIds} first={k === 0} last={k === rows.length - 1} dispatch={dispatch} label="added-back bullet" />}
@@ -120,6 +194,12 @@ function ItemBlock({ item, section, siblings, first, last, ...common }: Common &
                 </button>
               </li>
             ),
+          )}
+          {item.kind === "entry" && (
+            <li>
+              <AddForm label="Add a bullet" placeholder="A responsibility or result from this role. Cmd/Ctrl+Enter adds it." multiline onAdd={async (text) => dispatch({ type: "add", parent: item.id, text, keywords: await keywordsFor(common.n, text) })} />
+              <SuggestBullets n={common.n} itemId={item.id} missing={common.missing} dispatch={dispatch} />
+            </li>
           )}
         </ul>
       )}
@@ -311,5 +391,94 @@ function Diff({ before, after }: { before: string; after: string }) {
         ),
       )}
     </>
+  );
+}
+
+type Polish = { kind: "idle" } | { kind: "running" } | { kind: "ready"; text: string; keywords: string[]; warning: string | null } | { kind: "failed"; error: string };
+
+/** A bullet the user wrote, with an AI "Fix format" that changes only the format. */
+function OwnBulletRow({ row, parent, siblings, first, last, n, dispatch }: { row: OwnRow; parent: string; siblings: string[]; first: boolean; last: boolean; n: string; dispatch: Dispatch }) {
+  const [polish, setPolish] = useState<Polish>({ kind: "idle" });
+  const fix = async () => {
+    if (polish.kind === "running") return;
+    setPolish({ kind: "running" });
+    const r = await askAi<{ text: string; keywords: string[]; warning: string | null }>(n, { mode: "polish", text: row.text });
+    setPolish(r.ok ? { kind: "ready", ...r.data } : { kind: "failed", error: r.error });
+  };
+  return (
+    <li data-bullet={row.id} className="rounded-lg border border-emerald-500/30 bg-emerald-500/5 px-3 py-2 text-sm">
+      <div className="flex items-start gap-2">
+        <span className="flex-1 text-foreground">
+          <span className="mr-1.5 text-[10px] font-medium uppercase tracking-wide text-faint">Yours</span>
+          {row.text}
+        </span>
+        <button className={iconButton} aria-label="Fix format with AI" title="Fix format with AI (keeps your facts)" disabled={polish.kind === "running"} onClick={fix}>
+          {polish.kind === "running" ? <Loader2 className="size-3.5 animate-spin" /> : <Sparkles className="size-3.5" />}
+        </button>
+        <MoveButtons parent={parent} id={row.id} siblings={siblings} first={first} last={last} dispatch={dispatch} label="your bullet" />
+        <button className={iconButton} aria-label="Remove your bullet" onClick={() => dispatch({ type: "remove", parent, index: row.own })}>
+          <Undo2 className="size-3.5" />
+        </button>
+      </div>
+      {polish.kind === "running" && <p className="mt-1.5 text-xs text-muted">Fixing the format. This uses tokens and can take a minute.</p>}
+      {polish.kind === "failed" && <p role="alert" className="mt-1.5 text-xs text-red-700 dark:text-red-300">{polish.error}</p>}
+      {polish.kind === "ready" && (
+        <div className="mt-2 rounded-md border border-border bg-background p-2">
+          <p className="leading-relaxed text-foreground" aria-label="Suggested format fix"><Diff before={row.text} after={polish.text} /></p>
+          {polish.warning && <p role="status" className="mt-1.5 text-xs text-amber-800 dark:text-amber-300">{polish.warning}</p>}
+          <div className="mt-1.5 flex gap-2">
+            <button onClick={() => { dispatch({ type: "set", parent, index: row.own, text: polish.text, keywords: polish.keywords }); setPolish({ kind: "idle" }); }} className="rounded-full bg-brand px-3 py-0.5 text-xs font-medium text-brand-foreground">Accept</button>
+            <button onClick={() => setPolish({ kind: "idle" })} className="rounded-full px-3 py-0.5 text-xs text-muted hover:text-foreground">Reject</button>
+          </div>
+        </div>
+      )}
+    </li>
+  );
+}
+
+type Suggest = { kind: "idle" } | { kind: "running" } | { kind: "ready"; suggestions: { text: string; keywords: string[] }[]; warning: string | null } | { kind: "failed"; error: string };
+
+/** AI-proposed bullets for this role that cover missing job keywords, drawn from the CV's own evidence. */
+function SuggestBullets({ n, itemId, missing, dispatch }: { n: string; itemId: string; missing: string[]; dispatch: Dispatch }) {
+  const [state, setState] = useState<Suggest>({ kind: "idle" });
+  const [taken, setTaken] = useState<Set<string>>(new Set());
+  if (!missing.length) return null;
+  const run = async () => {
+    if (state.kind === "running") return;
+    setState({ kind: "running" });
+    setTaken(new Set());
+    const r = await askAi<{ suggestions: { text: string; keywords: string[] }[]; warning: string | null }>(n, { mode: "suggest", itemId, missing });
+    setState(r.ok ? { kind: "ready", ...r.data } : { kind: "failed", error: r.error });
+  };
+  return (
+    <div className="mt-1.5 w-full">
+      <button type="button" onClick={run} disabled={state.kind === "running"} className="inline-flex items-center gap-1 rounded-full border border-dashed border-brand/40 px-2.5 py-0.5 text-xs text-brand-text hover:bg-brand-soft disabled:opacity-60">
+        {state.kind === "running" ? <Loader2 className="size-3 animate-spin" /> : <Sparkles className="size-3" />} Suggest bullets for missing keywords
+      </button>
+      {state.kind === "running" && <p className="mt-1.5 text-xs text-muted">Your AI CLI is reading this role in your CV. This uses tokens and can take a minute.</p>}
+      {state.kind === "failed" && <p role="alert" className="mt-1.5 text-xs text-red-700 dark:text-red-300">{state.error}</p>}
+      {state.kind === "ready" && (
+        <ul className="mt-2 space-y-1.5">
+          {state.suggestions.length === 0 && <li className="text-xs text-muted">Nothing in your CV for this role backs the missing keywords.</li>}
+          {state.suggestions.map((sg) => (
+            <li key={sg.text} className="flex items-start gap-2 rounded-lg border border-dashed border-brand/30 px-3 py-2 text-sm">
+              <span className="flex-1 text-foreground">
+                {sg.text}
+                {sg.keywords.length > 0 && <span className="ml-1.5 text-[11px] text-brand-text">{sg.keywords.map((k) => `+${k}`).join(" ")}</span>}
+              </span>
+              <button
+                type="button"
+                disabled={taken.has(sg.text)}
+                onClick={() => { dispatch({ type: "add", parent: itemId, text: sg.text, keywords: sg.keywords }); setTaken((t) => new Set(t).add(sg.text)); }}
+                className="inline-flex items-center gap-1 rounded-full border border-border px-2 py-0.5 text-xs text-muted hover:border-brand/40 hover:text-brand-text disabled:opacity-50"
+              >
+                <Plus className="size-3" /> {taken.has(sg.text) ? "Added" : "Add"}
+              </button>
+            </li>
+          ))}
+          {state.warning && <li role="status" className="text-xs text-amber-800 dark:text-amber-300">{state.warning}</li>}
+        </ul>
+      )}
+    </div>
   );
 }

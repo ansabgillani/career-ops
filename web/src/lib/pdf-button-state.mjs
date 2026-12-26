@@ -11,6 +11,15 @@ import { cvDiskState } from "./cv-disk-state.mjs";
  * @param {string} n
  * @returns {boolean}
  */
+/**
+ * Same test as pdf-render.mjs's isPageOverflow, kept here because this module
+ * ships to the browser and pdf-render.mjs imports node:fs.
+ * @param {string | undefined} text
+ */
+export function isPageOverflow(text) {
+  return /the allowed maximum is \d+ pages?\./.test(text || "");
+}
+
 export function pdfJobRefreshesReport(detail, n) {
   return Boolean(n && detail && detail.kind === "pdf" && detail.input === n);
 }

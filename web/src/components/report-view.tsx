@@ -24,6 +24,8 @@ import { ScoreLevers } from "@/components/score-levers";
 import { PrepPack } from "@/components/prep-pack";
 import { GeneratePdfButton } from "@/components/generate-pdf-button";
 import { CoverDraftButton } from "@/components/cover-draft-button";
+import { EmailDraftButton } from "@/components/email-draft-button";
+import { ReferralDraftButton } from "@/components/referral-draft-button";
 import { ApplyButton } from "@/components/apply-button";
 import { MarkPdfReadyButton } from "@/components/mark-pdf-ready-button";
 import { DeleteFromTracker } from "@/components/delete-from-tracker";
@@ -37,6 +39,7 @@ import { applyPostingUrl } from "@/lib/posting-url.mjs";
 import { PageFrame } from "@/components/page-frame";
 import { RoleChangeRadar } from "@/components/role-change-radar";
 import { ApplicationQuestions } from "@/components/answers/application-questions";
+import { EvaluateAnyway } from "@/components/jobs/evaluate-anyway";
 
 // Progressive disclosure of the report. Current oferta.md writes letter F as
 // Interview Plan (STAR+R), not a verdict — never promote by letter (#3416).
@@ -188,7 +191,9 @@ export function ReportView({
                 {spend.generateCv && (
                   <GeneratePdfButton n={id} company={app?.company || meta?.title || id} onDisk={disk.exists} />
                 )}
-                {app && report && <CoverDraftButton n={id} company={companyName} />}
+                {app && report && <CoverDraftButton n={id} company={companyName} role={app.role} />}
+                {report && <EmailDraftButton n={id} />}
+                {report && <ReferralDraftButton n={id} />}
                 {spend.checklist && applyHref && (
                   <Link
                     href={applyHref}
@@ -198,6 +203,9 @@ export function ReportView({
                   </Link>
                 )}
                 {prepLink}
+                {(url || app?.url) && (
+                  <EvaluateAnyway collapsed input={(url || app?.url)!} title={`Score · ${companyName}`} subtitle={app?.role} page={`/pipeline/${id}`} />
+                )}
                 <MarkPdfReadyButton reportNum={reportNum} ready={disk.exists} trackerMarked={trackerMarkedPdf} />
                 {app?.status !== "Applied" && (
                   <ApplyButton n={id} url={applyUrl} company={companyName} pdfReady={applyPdfReady} quiet={quietApply}/>

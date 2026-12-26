@@ -8,6 +8,7 @@ import { BackLink } from "@/components/back-link";
 import { CvPdfFileActions } from "@/components/cv-pdf-file-actions";
 import { pipelineQuery } from "@/lib/pipeline-navigation.mjs";
 import { arrange, renderBlocks, type BlockTree } from "@/lib/cv-studio/html-blocks.mjs";
+import { TitlesCard } from "./titles-card";
 import { applyRecordedEdit, emptyEdits, isStudioUndoKey, resolveStudio, studioReducer, type StudioAction, type StudioDoc, type StudioEdits } from "@/lib/cv-studio/studio.mjs";
 import { editSaveStatus, inflightEdits, ownsStatus, postWroteEdits, shouldPutAfterPost, shouldSendEdits } from "@/lib/cv-studio/put-order.mjs";
 import { SectionCard } from "./section-card";
@@ -35,6 +36,7 @@ const SAVE_ERRORS: Record<string, string> = { stale: STALE, busy: "This CV is al
 
 export function CvStudio({ n }: { n: string }) {
   const listQuery = pipelineQuery(useSearchParams().toString());
+  const trim = useSearchParams().get("trim") === "1";
   const reportHref = `/pipeline/${encodeURIComponent(n)}${listQuery ? `?${listQuery}` : ""}`;
   const [load, setLoad] = useState<LoadState>({ kind: "loading" });
   useEffect(() => {
@@ -60,12 +62,12 @@ export function CvStudio({ n }: { n: string }) {
           <p className="mt-2 text-sm text-muted">{REASONS[load.reason]?.body ?? "Reload the page to try again."}</p>
         </div>
       )}
-      {load.kind === "ready" && <Studio n={n} data={load.data} />}
+      {load.kind === "ready" && <Studio n={n} data={load.data} trim={trim} />}
     </div>
   );
 }
 
-function Studio({ n, data }: { n: string; data: Loaded }) {
+function Studio({ n, data, trim = false }: { n: string; data: Loaded; trim?: boolean }) {
   const { doc, tree } = data;
   const [edits, dispatchEdit] = useReducer((e: StudioEdits, a: StudioAction) => studioReducer(e, a, doc), data.edits);
   const history = useRef<StudioEdits[]>([]);
@@ -100,7 +102,7 @@ function Studio({ n, data }: { n: string; data: Loaded }) {
   const [save, setSave] = useState<SaveState>(rejectedOnLoad ? { kind: "failed", error: data.pdfExport?.error ?? "Saving failed." } : { kind: "idle" });
   const [autosaveError, setAutosaveError] = useState<string | null>(null);
   const resolved = useMemo(() => resolveStudio(doc, edits), [doc, edits]);
-  const html = useMemo(() => renderBlocks(tree, resolved.view, { added: resolved.added }), [tree, resolved]);
+  const html = useMemo(() => renderBlocks(tree, resolved.view, { added: resolved.added, tags: resolved.tags }), [tree, resolved]);
   const tailoredPresent = useMemo(() => resolveStudio(doc, emptyEdits(doc.sourceHash)).coverage.present, [doc]);
   const dropped = tailoredPresent.filter((k) => resolved.coverage.missing.includes(k));
 
@@ -285,6 +287,7 @@ function Studio({ n, data }: { n: string; data: Loaded }) {
     });
   }, [recordEdit, send]);
 
+  const competencies = doc.sections.find((s) => s.kind === "competencies" && s.items.length > 0);
   const changed = doc.sections.flatMap((s) => s.items.flatMap((i) => i.bullets)).filter((b) => b.change !== "same").length;
   const pdfHref = `/api/cv-pdf?n=${encodeURIComponent(data.reportNum)}`;
 
@@ -341,14 +344,23 @@ function Studio({ n, data }: { n: string; data: Loaded }) {
       {save.kind === "outdated" && (
         <Notice tone="warn">Saved {save.pdf} from the CV as it was when you clicked Save. You changed it since, so Save for apply again before you apply.</Notice>
       )}
+      {trim && save.kind === "idle" && (
+        <Notice tone="warn">This CV ran over its page budget, so no PDF was written. Hide lower-priority bullets or set Length to One page, then Save for apply.</Notice>
+      )}
       {save.kind === "failed" && <Notice tone="error">{save.error}</Notice>}
       {autosaveError && <Notice tone="error">{autosaveError}</Notice>}
 
       <div className="mt-5 grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,0.85fr)]">
         <div className="space-y-4">
-          <CoverageMeter coverage={resolved.coverage} dropped={dropped} />
+          <CoverageMeter
+            n={n}
+            coverage={resolved.coverage}
+            dropped={dropped}
+            onAdd={competencies ? (k) => recordEdit({ type: "add", parent: competencies.id, text: k, keywords: [k] }) : undefined}
+          />
+          <TitlesCard doc={doc} edits={edits} dispatch={recordEdit} />
           {arrange(doc.sections, edits.order.root).map((s, k, all) => (
-            <SectionCard key={s.id} n={n} section={s} edits={edits} hidden={resolved.view.hidden} dispatch={recordEdit} siblings={all.map((x) => x.id)} first={k === 0} last={k === all.length - 1} />
+            <SectionCard key={s.id} n={n} section={s} edits={edits} hidden={resolved.view.hidden} missing={resolved.coverage.missing} dispatch={recordEdit} siblings={all.map((x) => x.id)} first={k === 0} last={k === all.length - 1} />
           ))}
         </div>
         <div className="lg:sticky lg:top-4 lg:self-start">

@@ -21,12 +21,15 @@
  * @typedef {{id: string, kind: "entry"|"tag"|"text", label: string, ownKeywords: string[],
  *            bullets: StudioBullet[], restorable: Restorable[]}} StudioItem
  * @typedef {{id: string, title: string, kind: string, items: StudioItem[]}} StudioSection
- * @typedef {{sourceHash: string, keywords: string[], fixedKeywords: string[], sections: StudioSection[]}} StudioDoc
+ * @typedef {{id: string, kind: string, context: string, text: string}} StudioTitle
+ * @typedef {{sourceHash: string, keywords: string[], fixedKeywords: string[], sections: StudioSection[], titles?: StudioTitle[]}} StudioDoc
  *
  * @typedef {{kind: "tailored"}|{kind: "base"}|{kind: "custom", text: string, keywords: string[]}} BulletUse
  * @typedef {{length: "full"|"one-page", tone: "tailored"|"conservative"}} Preset
+ * @typedef {{text: string, keywords: string[]}} Extra
  * @typedef {{v: 1, sourceHash: string, preset: Preset, use: Record<string, BulletUse>,
- *            hidden: string[], shown: string[], order: Record<string, string[]>, restored: Record<string, number[]>}} StudioEdits
+ *            hidden: string[], shown: string[], order: Record<string, string[]>, restored: Record<string, number[]>,
+ *            extra: Record<string, Extra[]>, titles?: Record<string, string>}} StudioEdits
  */
 
 export const DEFAULT_PRESET = Object.freeze({ length: "full", tone: "tailored" });
@@ -119,7 +122,8 @@ export function buildStudioDoc({ tree, base, keywords, sourceHash, keywordsIn, i
       };
     }),
   }));
-  return { sourceHash, keywords, fixedKeywords: keywordsIn(fixedText), sections };
+  const titles = (tree.titles ?? []).map((t) => ({ id: t.id, kind: t.kind, context: t.context, text: t.text }));
+  return { sourceHash, keywords, fixedKeywords: keywordsIn(fixedText), sections, titles };
 }
 
 /**
@@ -134,9 +138,32 @@ export function restoredId(itemId, index) {
   return `${itemId}r${index}`;
 }
 
+/**
+ * Id of the user's own bullet (under an entry) or keyword (under a
+ * competencies section). Removing one blanks its text instead of splicing, so
+ * later ids, and the order that names them, stay put.
+ *
+ * @param {string} parentId
+ * @param {number} index into `edits.extra[parentId]`
+ */
+export function extraId(parentId, index) {
+  return `${parentId}x${index}`;
+}
+
+/**
+ * The user's own additions under one parent that still have text, with their ids.
+ *
+ * @param {StudioEdits} edits
+ * @param {string} parentId
+ * @returns {{id: string, index: number, text: string, keywords: string[]}[]}
+ */
+export function extrasOf(edits, parentId) {
+  return (edits.extra?.[parentId] ?? []).map((e, index) => ({ id: extraId(parentId, index), index, ...e })).filter((e) => e.text.trim());
+}
+
 /** @param {string} sourceHash @returns {StudioEdits} */
 export function emptyEdits(sourceHash) {
-  return { v: 1, sourceHash, preset: { ...DEFAULT_PRESET }, use: {}, hidden: [], shown: [], order: {}, restored: {} };
+  return { v: 1, sourceHash, preset: { ...DEFAULT_PRESET }, use: {}, hidden: [], shown: [], order: {}, restored: {}, extra: {}, titles: {} };
 }
 
 /** True when Reset would change nothing. A fresh object here would still count as a new undo step. */
@@ -147,7 +174,9 @@ function isUntouched(edits) {
     && edits.shown.length === 0
     && Object.keys(edits.use).length === 0
     && Object.keys(edits.order).length === 0
-    && Object.keys(edits.restored).length === 0;
+    && Object.keys(edits.restored).length === 0
+    && Object.keys(edits.titles ?? {}).length === 0
+    && Object.values(edits.extra ?? {}).every((list) => list.every((e) => !e.text.trim()));
 }
 
 /**
@@ -183,6 +212,13 @@ export function parseEdits(raw, sourceHash) {
       shown: strings(r.shown),
       order: Object.fromEntries(Object.entries(record(r.order)).map(([k, v]) => [k, strings(v)])),
       restored: Object.fromEntries(Object.entries(record(r.restored)).map(([k, v]) => [k, Array.isArray(v) ? v.filter(Number.isInteger) : []])),
+      titles: Object.fromEntries(Object.entries(record(r.titles)).filter(([, v]) => typeof v === "string" && v.trim())),
+      extra: Object.fromEntries(
+        Object.entries(record(r.extra)).map(([k, v]) => [
+          k,
+          (Array.isArray(v) ? v : []).map((e) => ({ text: typeof e?.text === "string" ? e.text : "", keywords: strings(e?.keywords) })),
+        ]),
+      ),
     },
     stale: false,
   };
@@ -194,6 +230,10 @@ export function parseEdits(raw, sourceHash) {
  *   | {type: "move", parent: string, id: string, by: -1|1, siblings: string[]}
  *   | {type: "restore", item: string, index: number}
  *   | {type: "unrestore", item: string, index: number}
+ *   | {type: "add", parent: string, text: string, keywords: string[]}
+ *   | {type: "remove", parent: string, index: number}
+ *   | {type: "set", parent: string, index: number, text: string, keywords: string[]}
+ *   | {type: "title", id: string, text: string}
  *   | {type: "preset", preset: Partial<Preset>}
  *   | {type: "reset"}
  *   | {type: "replace", edits: StudioEdits}} StudioAction
@@ -252,6 +292,32 @@ export function studioReducer(edits, action, doc) {
         restored: { ...edits.restored, [action.item]: (edits.restored[action.item] ?? []).filter((i) => i !== action.index) },
         order: order?.includes(id) ? { ...edits.order, [action.item]: order.filter((x) => x !== id) } : edits.order,
       };
+    }
+    case "add": {
+      const text = action.text.trim();
+      if (!text) return edits;
+      const list = edits.extra?.[action.parent] ?? [];
+      return { ...edits, extra: { ...edits.extra, [action.parent]: [...list, { text, keywords: action.keywords }] } };
+    }
+    case "set": {
+      const list = edits.extra?.[action.parent] ?? [];
+      const text = action.text.trim();
+      if (!text || !list[action.index]?.text.trim() || list[action.index].text === text) return edits;
+      return { ...edits, extra: { ...edits.extra, [action.parent]: list.map((e, i) => (i === action.index ? { text, keywords: action.keywords } : e)) } };
+    }
+    case "remove": {
+      const list = edits.extra?.[action.parent] ?? [];
+      if (!list[action.index]?.text.trim()) return edits;
+      return { ...edits, extra: { ...edits.extra, [action.parent]: list.map((e, i) => (i === action.index ? { text: "", keywords: [] } : e)) } };
+    }
+    case "title": {
+      // Blank, or back to the CV's own wording, clears the edit.
+      const original = doc.titles?.find((t) => t.id === action.id)?.text;
+      const text = action.text.replace(/\s+/g, " ").trim();
+      const titles = { ...(edits.titles ?? {}) };
+      if (!text || text === original) delete titles[action.id];
+      else titles[action.id] = text;
+      return (edits.titles ?? {})[action.id] === titles[action.id] ? edits : { ...edits, titles };
     }
     case "preset": {
       const preset = { ...edits.preset, ...action.preset };
@@ -318,16 +384,23 @@ export function bulletShown(b, edits) {
  * @param {StudioDoc} doc
  * @param {StudioEdits} edits
  * @returns {{view: import("./html-blocks.mjs").BlockView, added: Record<string, import("./html-blocks.mjs").AddedBullet[]>,
+ *            tags: Record<string, import("./html-blocks.mjs").AddedBullet[]>,
  *            coverage: {present: string[], missing: string[], pct: number|null}}}
  */
 export function resolveStudio(doc, edits) {
   const hidden = hiddenSet(doc, edits);
   const text = {};
   const added = {};
+  const tags = {};
   const found = new Set(doc.fixedKeywords);
   for (const s of doc.sections) {
     const visibleItems = s.items.filter((i) => !hidden.has(i.id));
     if (!hidden.has(s.id)) {
+      if (s.kind === "competencies") {
+        const own = extrasOf(edits, s.id);
+        if (own.length) tags[s.id] = own.map(({ id, text }) => ({ id, text }));
+        own.filter((e) => !hidden.has(e.id)).forEach((e) => e.keywords.forEach((k) => found.add(k)));
+      }
       for (const item of visibleItems) {
         item.ownKeywords.forEach((k) => found.add(k));
         for (const b of item.bullets) {
@@ -336,9 +409,11 @@ export function resolveStudio(doc, edits) {
           if (!hidden.has(b.id)) shown.keywords.forEach((k) => found.add(k));
         }
         const restored = (edits.restored[item.id] ?? []).filter((i) => item.restorable[i]);
-        if (restored.length) {
-          added[item.id] = restored.map((i) => ({ id: restoredId(item.id, i), text: item.restorable[i].text }));
+        const own = item.kind === "entry" ? extrasOf(edits, item.id) : [];
+        if (restored.length || own.length) {
+          added[item.id] = [...restored.map((i) => ({ id: restoredId(item.id, i), text: item.restorable[i].text })), ...own.map(({ id, text }) => ({ id, text }))];
           restored.forEach((i) => item.restorable[i].keywords.forEach((k) => found.add(k)));
+          own.filter((e) => !hidden.has(e.id)).forEach((e) => e.keywords.forEach((k) => found.add(k)));
         }
       }
     }
@@ -346,8 +421,9 @@ export function resolveStudio(doc, edits) {
   const present = doc.keywords.filter((k) => found.has(k));
   const missing = doc.keywords.filter((k) => !found.has(k));
   return {
-    view: { hidden, order: edits.order, text },
+    view: { hidden, order: edits.order, text, titles: edits.titles ?? {} },
     added,
+    tags,
     coverage: { present, missing, pct: doc.keywords.length ? Math.round((present.length / doc.keywords.length) * 100) : null },
   };
 }
