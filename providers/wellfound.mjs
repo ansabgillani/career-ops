@@ -293,7 +293,10 @@ export function parseCompanyPage(html, slug, fallbackName) {
   const startup = deref(data, data.ROOT_QUERY?.[`startup(${JSON.stringify({ slug })})`]);
   if (!startup) throw new Error(`wellfound: ${label} has no startup record for "${slug}" (page structure changed?)`);
   const connKeys = Object.keys(startup).filter((k) => k.startsWith('jobListingsConnection('));
-  const conn = connKeys.length === 1 ? startup[connKeys[0]] : null;
+  // Since 2026-12 a page can also carry a short {"first":10} preview connection
+  // next to the paginated one: take the paginated one (it has totalPageCount).
+  const conns = connKeys.map((k) => startup[k]).filter((c) => Array.isArray(c?.edges));
+  const conn = conns.length === 1 ? conns[0] : (conns.find((c) => Number.isInteger(c.totalPageCount)) ?? null);
   if (!conn || !Array.isArray(conn.edges)) {
     throw new Error(`wellfound: ${label} has no jobListingsConnection.edges[] (found ${connKeys.length} connections; page structure changed?)`);
   }

@@ -36,7 +36,7 @@ function parseDetailConfig(entry) {
   const cfg = entry?.greenhouse || {};
   return {
     fetchDetails: cfg.fetchDetails === true,
-    detailLimit: intInRange(cfg.detailLimit, 25, 1, 100),
+    detailLimit: intInRange(cfg.detailLimit, 25, 1, 250), // local patch 2026-12-17: was 100
   };
 }
 
@@ -425,9 +425,12 @@ export default {
     });
     const probing = Number.isInteger(ctx?.maxPages) && ctx.maxPages > 0;
     if (!bodiesInline && !probing) {
-      const withBody = mapped.filter((job) => job.description).length;
-      if (withBody < mapped.length) {
-        markTruncated(mapped, 'descriptions-omitted', { fetched: withBody, total: mapped.length });
+      // Only postings the title filter keeps need a body: the rest are dropped
+      // before any description filter runs (local patch 2026-12-17).
+      const kept = typeof ctx?.titleWanted === 'function' ? mapped.filter((job) => ctx.titleWanted(job.title)) : mapped;
+      const withBody = kept.filter((job) => job.description).length;
+      if (withBody < kept.length) {
+        markTruncated(mapped, 'descriptions-omitted', { fetched: withBody, total: kept.length });
       }
     }
     return mapped;

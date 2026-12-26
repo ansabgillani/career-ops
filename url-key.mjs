@@ -99,6 +99,14 @@ const AGGREGATOR_SUPPLEMENT = [
   'himalayas.app',      // multi-employer remote board, board-controlled URLs; providers/himalayas.mjs
   'weworkremotely.com', // multi-employer remote board, board-controlled URLs; providers/weworkremotely.mjs
   'nodesk.co',          // multi-employer remote board, board-controlled URLs; providers/nodesk.mjs
+  'stepstone.de',       // multi-employer board, board-controlled URLs; providers/stepstone.mjs (local)
+  'xing.com',           // multi-employer board, board-controlled URLs; providers/xing.mjs (local)
+  // Local: boards in this inbox whose postings belong on an employer ATS (lib/employer-redirect.mjs).
+  'germantechjobs.de',
+  'welcometothejungle.com',
+  'arbeitsagentur.de',
+  'startup.jobs',
+  'arbeitnow.com',
   'themuse.com',        // multi-employer board, board-controlled URLs; providers/themuse.mjs
   'echojobs.io',        // multi-employer board; providers/echojobs.mjs is retired (#2976), so historical rows only
 ];

@@ -52,7 +52,7 @@ const listing = (id, over = {}) => ({
  * of other companies that sit in the cache without an edge, as on a page past
  * the last one.
  */
-function companyPage({ slug = 'acme', name = 'Acme', live = null, totalPageCount = 1, jobs = [], foreign = [], kinds = {} } = {}) {
+function companyPage({ slug = 'acme', name = 'Acme', live = null, totalPageCount = 1, jobs = [], foreign = [], kinds = {}, preview = false } = {}) {
   const data = {
     ROOT_QUERY: { __typename: 'Query', [`startup(${JSON.stringify({ slug })})`]: { __ref: 'Startup:1' } },
     'Startup:1': {
@@ -67,6 +67,8 @@ function companyPage({ slug = 'acme', name = 'Acme', live = null, totalPageCount
     },
     'Startup:2': { __typename: 'Startup', id: '2', slug: 'globex', name: 'Globex' },
   };
+  // The short preview connection Wellfound added beside the paginated one (2026-12).
+  if (preview) data['Startup:1']['jobListingsConnection({"first":10})'] = { __typename: 'JobListingConnection', totalCount: jobs.length, edges: jobs.slice(0, 1).map((j) => ({ __typename: 'JobListingEdge', node: { __ref: `JobListing:${j.id}` } })) };
   for (const j of [...jobs, ...foreign]) {
     data[`JobListing:${j.id}`] = j;
     data[`JobListingRemoteConfig:${j.id}`] = { __typename: 'JobListingRemoteConfig', id: String(j.id), kind: kinds[j.id] ?? null };
@@ -290,6 +292,13 @@ try {
       && empty.jobs.length === 0 && emptyBoard.jobs.length === 0,
       'a missing startup record or result set throws; a present, empty edges[] or startups[] is an empty list',
       `${missingStartup?.message} / ${missingBoard?.message} / ${empty.jobs.length} / ${emptyBoard.jobs.length}`);
+  }
+
+  {
+    const jobs = [1, 2, 3].map((id) => ({ __typename: 'JobListing', id: String(id), title: `Engineer ${id}`, slug: `engineer-${id}`, jobType: 'full-time', locationNames: ['Berlin'], remote: false }));
+    let parsed = null, err = null;
+    try { parsed = parseCompanyPage(companyPage({ jobs, preview: true }), 'acme', 'Acme'); } catch (e) { err = e; }
+    check(parsed?.rawCount === 3 && parsed?.totalPageCount === 1, 'a preview connection beside the paginated one: the paginated one is read', err?.message ?? JSON.stringify(parsed && { raw: parsed.rawCount, pages: parsed.totalPageCount }));
   }
 
   // ── company branch ──

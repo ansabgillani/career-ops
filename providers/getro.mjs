@@ -238,7 +238,10 @@ export default {
 
     const maxAgeDays = Number.isFinite(entry.getro_max_age_days) && entry.getro_max_age_days >= 0
       ? entry.getro_max_age_days : DEFAULT_MAX_AGE_DAYS;
-    const cutoffMs = maxAgeDays > 0 ? Date.now() - maxAgeDays * 86_400_000 : 0;
+    // The run's own --since window (ctx.sinceMs) ends the walk too: newest-first,
+    // so pages past it hold nothing the scan keeps (local patch 2026-12-17).
+    const cutoffMs = Math.max(maxAgeDays > 0 ? Date.now() - maxAgeDays * 86_400_000 : 0,
+      Number.isFinite(ctx?.sinceMs) ? Number(ctx.sinceMs) : 0);
 
     const out = [];
     let total = Infinity;

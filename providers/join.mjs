@@ -179,6 +179,20 @@ export function extractCompany(nextData) {
 }
 
 /**
+ * The company id from the App Router page join.com serves since late 2026,
+ * which has no __NEXT_DATA__: its flight payload carries `"companyId":N` on the
+ * company's office records and `"company":{"id":N` on its job-list query.
+ * Only an unambiguous id counts.
+ * @param {unknown} html
+ * @returns {number | null}
+ */
+export function companyIdFromRsc(html) {
+  if (typeof html !== 'string') return null;
+  const ids = new Set([...html.matchAll(/\\?"(?:companyId\\?"|company\\?":\{\\?"id\\?"):(\d+)/g)].map((m) => Number(m[1])));
+  return ids.size === 1 ? [...ids][0] : null;
+}
+
+/**
  * Company slugs from join.com's company sitemap, in document order, each once.
  * Only `<loc>https://join.com/companies/<slug></loc>` entries count; a deeper
  * path or another host is skipped, and XML entities in `<loc>` are decoded.
@@ -226,9 +240,9 @@ async function resolveCompanyId(entry, slug, ctx) {
     // fixed https://join.com/... string, so the host is pinned regardless of
     // the original careers_url.
     const html = await fetchTextWithRetry(ctx, `https://join.com/companies/${slug}`, { redirect: 'error' });
-    const company = extractCompany(extractNextData(html));
-    if (!company) throw new Error('join: __NEXT_DATA__ not found or has no company id');
-    return company.id;
+    const id = extractCompany(extractNextData(html))?.id ?? companyIdFromRsc(html);
+    if (!id) throw new Error('join: __NEXT_DATA__ not found or has no company id');
+    return id;
   }, {
     isValid: (v) => Number.isInteger(v) && v > 0,
     // The job list answers a deleted company's old id with an empty list, so

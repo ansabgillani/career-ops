@@ -811,7 +811,7 @@ try {
     }
 
     const off = await run({ name: 'Big', careers_url: 'https://job-boards.greenhouse.io/big' });
-    if (off.rows.length === 3 && details(off.calls).length === 0 && off.rows.truncated?.reason === 'descriptions-omitted' && off.rows.truncated.fetched === 0 && off.rows.truncated.total === 3) {
+    if (off.rows.length === 3 && details(off.calls).length === 0 && off.rows.truncated?.reason === 'descriptions-omitted' && off.rows.truncated.fetched === 0 && off.rows.truncated.total === 2) { // local patch: counts title-kept postings only
       pass('greenhouse.fetch() marks an oversized board partial when it returns no descriptions');
     } else {
       fail(`greenhouse detail without opt-in: ${JSON.stringify(off.calls.map((c) => c.url))} truncated=${JSON.stringify(off.rows.truncated)}`);

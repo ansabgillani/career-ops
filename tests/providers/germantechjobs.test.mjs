@@ -266,6 +266,8 @@ try {
         calls += 1;
         if (url !== 'https://germantechjobs.de/rss') throw new Error(`fetchText hit an unexpected URL: ${url}`);
         if (options?.redirect !== 'error') throw new Error(`fetchText called without redirect:'error': ${JSON.stringify(options)}`);
+        // The live feed outgrew the shared 10 MB default (14.5 MB, 2026-12-07).
+        if (!(options?.maxBytes > 10 * 1024 * 1024)) throw new Error(`fetchText called without a raised maxBytes: ${JSON.stringify(options)}`);
         return SAMPLE;
       },
       fetchJson: async () => { throw new Error('fetchJson should not be called'); },

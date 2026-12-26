@@ -37,6 +37,9 @@ import { htmlToText } from './_html-to-text.mjs';
 // that board instead.
 
 const FEED_URL = 'https://germantechjobs.de/rss';
+// The whole board ships as one RSS body: 14.5 MB on 2026-12-07, past the
+// shared 10 MB default in _http.mjs. Still a ceiling, just sized for this feed.
+export const FEED_MAX_BYTES = 64 * 1024 * 1024;
 const TRUSTED_HOST = 'germantechjobs.de';
 /** The boards of the family, each serving its own `/rss`. */
 const FAMILY_HOSTS = ['germantechjobs.de', 'swissdevjobs.ch', 'devitjobs.uk', 'devitjobs.nl'];
@@ -247,7 +250,7 @@ export default {
     const feedUrl = entry?.feed_url ? assertFeedUrl(entry.feed_url) : assertFeedUrl(FEED_URL);
     // redirect:'error' prevents SSRF via server-side redirects; combined with
     // assertFeedUrl above it keeps the request pinned to a family board.
-    const text = await ctx.fetchText(feedUrl, { redirect: 'error' });
+    const text = await ctx.fetchText(feedUrl, { redirect: 'error', maxBytes: FEED_MAX_BYTES });
     return parseGermantechjobsFeed(text, familyHost(new URL(feedUrl).hostname));
   },
 };

@@ -6334,11 +6334,23 @@ async function main() {
   // so this sees the same bytes a re-read would — minus the third full parse.
   const crossListings = findCrossListings(verifiedOffers, dedupSnapshot.fingerprintHistory);
 
+  // 5.8. Local (not upstream): an aggregator row becomes the employer's own
+  // posting when the employer's ATS lists the same title (AGENTS.md →
+  // "Aggregator Listings"). The aggregator URL is recorded as seen below.
+  let aggregatorOriginals = [];
+  if (!dryRun && verifiedOffers.length > 0) {
+    const { redirectOffers } = await import('./lib/employer-redirect.mjs');
+    aggregatorOriginals = await redirectOffers(verifiedOffers, { portalsText: readIfExists(PORTALS_PATH), historyText: readIfExists(SCAN_HISTORY_PATH) })
+      .catch((e) => { console.warn(`employer redirect skipped: ${e?.message || e}`); return []; });
+    if (aggregatorOriginals.length) console.log(`\nRedirected ${aggregatorOriginals.length} aggregator listing(s) to the employer's own posting.`);
+  }
+
   // 6. Write results
   let pipelined = 0;
   if (!dryRun && verifiedOffers.length > 0) {
     pipelined = await appendToPipeline(verifiedOffers);
     await appendToScanHistory(verifiedOffers, date);
+    if (aggregatorOriginals.length) await appendToScanHistory(aggregatorOriginals, date);
   }
   // Postings the experience filter dropped: recorded for visibility, no dedup
   // weight (OBSERVATIONAL_SCAN_HISTORY_STATUSES), so changing your years or

@@ -571,6 +571,20 @@ try {
       fail('joinListingIdentity() accepted an id or slug that cannot form a strong identity');
     }
   }
+
+  // join.com's App Router page has no __NEXT_DATA__; the id comes from its flight payload.
+  {
+    const { companyIdFromRsc } = joinModule;
+    if (companyIdFromRsc('"offices":[{"id":197900,"companyId":104972,"countryId":1}]') === 104972
+        && companyIdFromRsc('\\"companyId\\":42,\\"companyId\\":42') === 42
+        && companyIdFromRsc('"total":0},"company":{"id":25465,') === 25465
+        && companyIdFromRsc('"companyId":1 "companyId":2') === null
+        && companyIdFromRsc('<html></html>') === null) {
+      pass('companyIdFromRsc() reads one unambiguous company id from the App Router page');
+    } else {
+      fail('companyIdFromRsc() misread the App Router page');
+    }
+  }
 } catch (e) {
   fail(`join provider tests crashed: ${e.message}`);
 }
