@@ -1,10 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import * as yaml from "js-yaml";
-import { careerOpsRoot, findApplication, pdfPathStatusForReport, readReport } from "@/lib/career-ops";
+import { careerOpsRoot, findApplication, pdfPathStatusForReport, readApplications, readReport } from "@/lib/career-ops";
 import { getProfilePath } from "@/lib/core/profile-path.mjs";
 import { companySlug } from "@/lib/company-slug.mjs";
 import { reportNumberFor } from "@/lib/apply-checklist.mjs";
+import { reportNumberFromCell } from "./cv-selection.mjs";
 import { matchesCompanyKeys, matchesTailoredCv, sortNewestFirst } from "./cv-match.mjs";
 import { styledCvNames } from "./ats-pdf.mjs";
 import { cvUploadName } from "./upload-name.mjs";
@@ -94,17 +95,44 @@ export function companyFromTitle(title?: string): string {
 }
 
 /**
- * The name the uploaded CV carries (#6399), from the profile's full name and
- * the tracker row's role, else the form title. See upload-name.mjs.
+ * The name the uploaded or downloaded CV carries (#6399), from the profile
+ * (cv.file_name, else the full name) and the tracker row's role, else the form
+ * title. `report` finds the row by its report number; `kind: "cover"` names the
+ * cover letter that goes with it. See upload-name.mjs.
  */
-export function uploadNameForCv(opts: { application?: string; title?: string }): string {
+export function uploadNameForCv(opts: { application?: string; report?: string; title?: string; kind?: "cv" | "cover" }): string {
   let fullName = "";
   try {
-    const profile = yaml.load(fs.readFileSync(getProfilePath(careerOpsRoot()), "utf8")) as { candidate?: { full_name?: string } } | null;
-    fullName = profile?.candidate?.full_name ?? "";
+    const profile = yaml.load(fs.readFileSync(getProfilePath(careerOpsRoot()), "utf8")) as { candidate?: { full_name?: string }; cv?: { file_name?: string } } | null;
+    fullName = profile?.cv?.file_name || profile?.candidate?.full_name || "";
   } catch {
     // No or unreadable profile: upload without a name rather than fail the fill.
   }
-  const role = (opts.application ? findApplication(opts.application)?.role : undefined) || opts.title || "";
-  return cvUploadName({ fullName, role });
+  const row = opts.report
+    ? readApplications().find((a) => Number(reportNumberFromCell(a.report)) === Number(opts.report))
+    : opts.application
+      ? findApplication(opts.application)
+      : null;
+  return cvUploadName({ fullName, role: row?.role || opts.title || "", doc: opts.kind === "cover" ? "Cover-Letter" : "CV" });
+}
+
+/**
+ * A fresh copy of the CV or cover letter under its short name, output/upload/{stem}/{name}: the
+ * path generate-pdf.mjs --upload-copy writes. The file in output/ keeps the
+ * name the matchers need. Returns the original when no copy can be made.
+ */
+export function shortNamedCv(file: string, name: string): string {
+  const out = path.join(careerOpsRoot(), "output");
+  const dir = path.join(out, "upload", path.basename(file).replace(/\.pdf$/i, ""));
+  const copy = path.join(dir, name);
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    // A symlinked upload/ must not put the copy outside output/.
+    if (!fs.realpathSync(dir).startsWith(fs.realpathSync(out) + path.sep)) return file;
+    fs.rmSync(copy, { force: true });
+    fs.copyFileSync(file, copy, fs.constants.COPYFILE_EXCL);
+    return copy;
+  } catch {
+    return file;
+  }
 }

@@ -50,6 +50,13 @@ test("attachment names a plain file and a name with a non-ASCII character and a 
   assert.equal(decodeURIComponent(star), quoted);
 });
 
+test("a short name replaces the on-disk one", () => {
+  assert.equal(
+    cvPdfDisposition("/opt/output/cv-a-001-acme.pdf", "1", "Jane-Doe-Data-Engineer-CV.pdf"),
+    `attachment; filename="Jane-Doe-Data-Engineer-CV.pdf"; filename*=UTF-8''Jane-Doe-Data-Engineer-CV.pdf`,
+  );
+});
+
 test("download=1 attaches the on-disk basename and a missing flag stays inline", () => {
   const file = "/opt/output/cv-a-001-acme.pdf";
   assert.equal(

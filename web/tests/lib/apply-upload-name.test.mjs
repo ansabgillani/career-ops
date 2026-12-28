@@ -37,6 +37,16 @@ test("the name stays well under the 64-character portal limit for a long title (
   assert.ok(name.length <= 64);
 });
 
+test("a cover letter gets the same name and role as its CV", () => {
+  const job = { fullName: "Jane Doe", role: "Senior Staff Analytics Engineer Platform" };
+  assert.equal(cvUploadName({ ...job, role: "Data Engineer", doc: "Cover-Letter" }), "Jane-Doe-Data-Engineer-Cover-Letter.pdf");
+  assert.equal(cvUploadName(job).replace("CV", ""), cvUploadName({ ...job, doc: "Cover-Letter" }).replace("Cover-Letter", ""));
+});
+
+test("a role that makes the name longer than 50 characters is dropped", () => {
+  assert.equal(cvUploadName({ fullName: "Jane Doe", role: "Senior Backend Engineer for Customer Integrations" }), "Jane-Doe-CV.pdf");
+});
+
 test("a short all-caps surname is recased in the name, a role acronym is not", () => {
   assert.equal(cvUploadName({ fullName: "Jane DOE", role: "COBOL Developer" }), "Jane-Doe-COBOL-Developer-CV.pdf");
   assert.equal(fileWords("COBOL Developer"), "COBOL-Developer");

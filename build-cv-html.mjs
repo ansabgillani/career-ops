@@ -515,6 +515,17 @@ ${bullets}
   }).join('\n  ');
 }
 
+// A project's bullets as a real list, so they read apart from the description
+// line above them and CV Studio can edit them one by one. A lone bullet with no
+// description stays a plain line. The indent is inline because most templates
+// reset list padding and style only `.job ul`.
+function projectBullets(e) {
+  const items = Array.isArray(e.bullets) ? e.bullets.filter(Boolean) : [];
+  if (items.length === 0 || (!e.description && items.length === 1)) return '';
+  return `<ul class="project-bullets" style="padding-inline-start:15px">${items
+    .map(b => `<li class="project-desc">${escapeHtml(b)}</li>`).join('')}</ul>`;
+}
+
 function buildProjects(entries, partial) {
   if (!Array.isArray(entries) || entries.length === 0) return '';
   if (!partial) {
@@ -527,13 +538,12 @@ function buildProjects(entries, partial) {
       const nameHtml = url
         ? `<a href="${url}">${nameText}</a>`
         : nameText;
-      // Prefer a single description; fall back to joining bullets into one line so
-      // a bullets-shaped payload still renders inside the .project-desc block.
+      const list = projectBullets(e);
       const descText = e.description
-        || (Array.isArray(e.bullets) ? e.bullets.filter(Boolean).join(' ') : '');
-      const desc = descText
+        || (!list && Array.isArray(e.bullets) ? e.bullets.filter(Boolean).join(' ') : '');
+      const desc = (descText
         ? `\n    <div class="project-desc">${escapeHtml(descText)}</div>`
-        : '';
+        : '') + (list ? `\n    ${list}` : '');
       const tech = e.tech
         ? `\n    <div class="project-tech">${escapeHtml(e.tech)}</div>`
         : '';
@@ -557,20 +567,15 @@ function buildProjects(entries, partial) {
     const nameHtml = url
       ? `<a href="${url}">${nameText}</a>`
       : nameText;
-    // A bullets array with 2+ items and no description renders one DESC_BLOCK
-    // per bullet, matching how experience renders one <li> per bullet, instead
-    // of joining them into a single block.
+    // The description line, then the bullets as a list under it.
     let entryBlocks = blocks;
-    const multi = !e.description && Array.isArray(e.bullets)
-      ? e.bullets.filter(Boolean) : [];
+    const list = projectBullets(e);
     const descBlock = blocks.get('DESC_BLOCK');
-    if (multi.length > 1 && descBlock) {
-      const present = multi
-        .map(b => {
-          const value = escapeHtml(b);
-          return fillTemplateTokens(descBlock.present, { DESC_BLOCK: value, DESC: value });
-        })
-        .join('\n  ');
+    if (list && descBlock) {
+      const value = escapeHtml(e.description || '');
+      const line = e.description
+        ? `${fillTemplateTokens(descBlock.present, { DESC_BLOCK: value, DESC: value })}\n  ` : '';
+      const present = line + list;
       entryBlocks = new Map(blocks);
       entryBlocks.set('DESC_BLOCK', { ...descBlock, present });
     }

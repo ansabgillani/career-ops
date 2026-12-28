@@ -3,6 +3,7 @@
 // on it, #2085), while the PDF render is a plain Node child process with no CLI
 // sandbox in the way (#2172) and so passes `spawn` itself to renderAndMarkPdf.
 import { spawn } from "node:child_process";
+import { autoFillApplyNow } from "@/lib/apply/apply-now";
 import fs from "node:fs";
 import path from "node:path";
 import { cliSubstitutionNotice, cliUnavailableError, resolveCliOrFallback } from "@/lib/clis";
@@ -18,6 +19,7 @@ import { materializeTailoredCv, withSharedPdfPath } from "@/lib/cv-from-json.mjs
 import { saveBuiltCv } from "@/lib/pdf-run-save.mjs";
 import { runPlanner } from "@/lib/apply/planner";
 import { createCvEnvelopeFilter } from "@/lib/cv-envelope.mjs";
+import { rankableBullets, saveRanking } from "@/lib/cv-studio/server";
 import { createReportEnvelopeFilter } from "@/lib/report-envelope.mjs";
 import { adoptRun, failRun, hasRun, isRunId, reserveRun, stopRun, watchRun } from "@/lib/run-hub.mjs";
 import { persistEvaluation, evaluateRunOutcome, evaluationOutcomeEvent } from "@/lib/report-persist.mjs";
@@ -334,6 +336,7 @@ async function startRun(req: Request, body: RunBody, jobId: string | null): Prom
       evaluationInstructions: instructionFile?.reference,
       prefetchedJd,
       closedEvidence,
+      rankableBullets: kind === "pdf" ? await rankableBullets() : "",
       localJd: localJd?.ok ? { reference: localJd.reference, text: localJd.text } : null,
       evaluateAnyway: kind === "evaluate" && body.evaluateAnyway === true,
       notes: kind === "evaluate" && typeof body.notes === "string" ? body.notes.trim().slice(0, MAX_EVAL_NOTES) : "",
@@ -671,6 +674,7 @@ async function startRun(req: Request, body: RunBody, jobId: string | null): Prom
           // Non-fatal issues (a defaulted page format, a tracker row not marked) still
           // surface here rather than only in a server log nobody sees.
           sendWarnings(result.warnings);
+          await autoFillApplyNow(Number(paths.reportNum));
           send({ type: "done", tokens: lastTokens, costUsd: lastCostUsd });
         } catch (e) {
           send({ type: "error", msg: `PDF rendering crashed unexpectedly: ${e instanceof Error ? e.message : String(e)}`.slice(0, 200) });
@@ -794,7 +798,15 @@ async function startRun(req: Request, body: RunBody, jobId: string | null): Prom
                   isClosed: () => closed,
                   onError: (error) => send({ type: "error", msg: error.slice(0, 200) }),
                   onWarnings: sendWarnings,
-                  save: (built) => saveCv(pdfPaths, { html: built.html }),
+                  save: (built) => {
+                    if (!saveCv(pdfPaths, { html: built.html })) return false;
+                    try {
+                      saveRanking(pdfPaths.reportNum, built.ranking ?? []);
+                    } catch {
+                      sendWarnings(["The bullet scores could not be saved, so CV Studio will not show them."]);
+                    }
+                    return true;
+                  },
                   render: (built) => renderPdf(pdfPaths, sheet.format, built.ats),
                 });
               } catch (e) {

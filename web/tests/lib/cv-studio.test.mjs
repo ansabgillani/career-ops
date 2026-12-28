@@ -311,6 +311,21 @@ test("removing an added-back bullet drops it from the order, so moves stay one c
   assert.deepEqual(moved.order.s2i0, ["s2i0b0", "s2i0b2", "s2i0b1"]);
 });
 
+test("an added-back bullet can be reworded for the job, and removing it forgets the wording", () => {
+  const { doc } = studio();
+  const id = restoredId("s2i0", 0);
+  let edits = studioReducer(emptyEdits("h1"), { type: "restore", item: "s2i0", index: 0 }, doc);
+  edits = studioReducer(edits, { type: "use", id, use: { kind: "custom", text: "Kept model serving up by running its on-call rotation", keywords: [doc.keywords[0]] } }, doc);
+  assert.deepEqual(parseEdits(JSON.parse(JSON.stringify(edits)), "h1").edits.use, edits.use, "the wording survives a save");
+  const { added, coverage } = resolveStudio(doc, edits);
+  assert.deepEqual(added.s2i0, [{ id, text: "Kept model serving up by running its on-call rotation" }]);
+  assert.ok(coverage.present.includes(doc.keywords[0]), "the new wording counts for keyword coverage");
+
+  edits = studioReducer(edits, { type: "unrestore", item: "s2i0", index: 0 }, doc);
+  edits = studioReducer(edits, { type: "restore", item: "s2i0", index: 0 }, doc);
+  assert.equal(resolveStudio(doc, edits).added.s2i0[0].text, "Ran the on-call rotation for the model serving stack");
+});
+
 test("an added-back bullet can follow an entry's only tailored bullet", () => {
   const tree = parseBlocks(HTML);
   const item = tree.sections[2].items[1];

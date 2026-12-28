@@ -75,7 +75,7 @@ test("an upper-case .HTML tailored CV renders to an -edited copy and keeps the o
     fs.writeFileSync(out("cv-acme.HTML"), "original tailor output");
     const result = await renderEditedPdf(load, load.edits);
     assert.equal(result.ok, true);
-    assert.equal(result.pdf, "cv-acme-edited.pdf");
+    assert.equal(result.pdf, "CV.pdf", "the short name, with no profile or tracker row to name it from");
     assert.equal(fs.readFileSync(out("cv-acme.HTML"), "utf8"), "original tailor output");
     assert.equal(fs.readFileSync(out("cv-acme-edited.pdf"), "utf8"), "%PDF");
   } finally {
@@ -123,6 +123,24 @@ test("a render over a warn-only page budget is not a success: no edited PDF, tra
     assert.equal(fs.readFileSync(out("cv-acme-edited.pdf"), "utf8"), "%PDF last good render", "the previous PDF is untouched");
     assert.equal(marked(), false, "the tracker is not marked for a PDF that was never written");
   } finally {
+    cleanup();
+  }
+});
+
+test("Save for apply puts the new PDF in the Apply Now folder", async () => {
+  const { load, out, cleanup } = setup("cv-acme.html", { fail: false });
+  const root = path.dirname(path.dirname(out("x")));
+  const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+  Object.assign(process.env, { HOME: root, USERPROFILE: root });
+  try {
+    fs.mkdirSync(path.join(root, "data"));
+    // The code root is a temp folder here, so it needs the module that names the index.
+    fs.writeFileSync(path.join(root, "tracker-utils.mjs"), `export const resolveTrackerPath = (r) => r + "/data/applications.md"; export const resolvePdfIndexPath = (t) => t.replace("applications.md", "pdf-index.tsv");`);
+    fs.writeFileSync(path.join(root, "data", "pdf-index.tsv"), "007\toutput/cv-acme-edited.pdf\toutput/cv-acme-edited.html\ta4\t2026-12-01\tcv\n");
+    assert.equal((await renderEditedPdf(load, load.edits)).ok, true);
+    assert.equal(fs.readFileSync(path.join(root, "Desktop", "Apply Now", "Job 7", "CV.pdf"), "utf8"), "%PDF");
+  } finally {
+    for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
     cleanup();
   }
 });

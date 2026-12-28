@@ -1,15 +1,16 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, Eye, EyeOff, Loader2, Pencil, Plus, Sparkles, TriangleAlert, Undo2 } from "lucide-react";
 import { readSavedCliId } from "@/lib/saved-cli";
 import { cn } from "@/lib/cn";
 import { arrange } from "@/lib/cv-studio/html-blocks.mjs";
-import { bulletShown, extrasOf, restoredId, wordDiff, type StudioAction, type StudioBullet, type StudioEdits, type StudioItem, type StudioSection } from "@/lib/cv-studio/studio.mjs";
+import { TAILOR_INSTRUCTION } from "@/lib/cv-studio/rewrite.mjs";
+import { bulletShown, extrasOf, restoredBullet, wordDiff, type Rank, type StudioAction, type StudioBullet, type StudioEdits, type StudioItem, type StudioSection } from "@/lib/cv-studio/studio.mjs";
 
 type Dispatch = (a: StudioAction) => void;
 /** A bullet the tailor dropped and the user added back; `index` points into the item's `restorable`. */
-type AddedRow = { id: string; index: number; text: string };
+type AddedRow = StudioBullet & { index: number };
 /** A bullet the user wrote; `own` index points into `edits.extra[item.id]`. */
 type OwnRow = { id: string; own: number; text: string };
 
@@ -90,6 +91,16 @@ function MoveButtons({ parent, id, siblings, first, last, dispatch, label }: { p
   );
 }
 
+/** How relevant the AI scored this bullet for the job, with the reason on hover. */
+function RankBadge({ rank }: { rank: Rank }) {
+  const reason = [rank.need && `Job need: ${rank.need}`, rank.why, rank.skip && `Left out: ${rank.skip}`].filter(Boolean).join(". ");
+  return (
+    <span title={reason} className={cn("mr-1.5 inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium tabular-nums", rank.score >= 70 ? "bg-emerald-500/10 text-emerald-800 dark:text-emerald-300" : "bg-surface-hover text-muted")}>
+      Relevance {rank.score}
+    </span>
+  );
+}
+
 function HideButton({ id, hidden, dispatch, label }: { id: string; hidden: boolean; dispatch: Dispatch; label: string }) {
   return (
     <button className={iconButton} aria-label={hidden ? `Show ${label}` : `Hide ${label}`} aria-pressed={hidden} onClick={() => dispatch({ type: "toggle", id })}>
@@ -150,7 +161,7 @@ function ItemBlock({ item, section, siblings, first, last, ...common }: Common &
   const isHidden = hidden.has(item.id);
   const restored = edits.restored[item.id] ?? [];
   // Added-back bullets join the tailored ones in one ordered list, so they move like any other.
-  const added: AddedRow[] = restored.filter((idx) => item.restorable[idx]).map((idx) => ({ id: restoredId(item.id, idx), index: idx, text: item.restorable[idx].text }));
+  const added: AddedRow[] = restored.filter((idx) => item.restorable[idx]).map((idx) => ({ ...restoredBullet(item, idx), index: idx }));
   const own: OwnRow[] = item.kind === "entry" ? extrasOf(edits, item.id).map((e) => ({ id: e.id, own: e.index, text: e.text })) : [];
   const rows = arrange([...item.bullets, ...added, ...own] as (StudioBullet | AddedRow | OwnRow)[], edits.order[item.id]);
   const rowIds = rows.map((r) => r.id);
@@ -169,25 +180,24 @@ function ItemBlock({ item, section, siblings, first, last, ...common }: Common &
         <ul className="mt-1 space-y-1.5">
           {rows.map((b, k) =>
             "own" in b ? (
-              <OwnBulletRow key={b.id} row={b} parent={item.id} siblings={rowIds} first={k === 0} last={k === rows.length - 1} n={common.n} dispatch={dispatch} />
+              <OwnBulletRow key={b.id} row={b} parent={item.id} siblings={rowIds} first={k === 0} last={k === rows.length - 1} n={common.n} missing={common.missing} dispatch={dispatch} />
             ) : "index" in b ? (
-              <li key={b.id} data-bullet={b.id} className="flex items-start gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/5 px-3 py-2 text-sm">
-                <span className="flex-1 text-foreground">{b.text}</span>
-                {movable && <MoveButtons parent={item.id} id={b.id} siblings={rowIds} first={k === 0} last={k === rows.length - 1} dispatch={dispatch} label="added-back bullet" />}
-                <button className={iconButton} aria-label="Remove the added-back bullet" onClick={() => dispatch({ type: "unrestore", item: item.id, index: b.index })}>
-                  <Undo2 className="size-3.5" />
-                </button>
-              </li>
+              <BulletRow key={b.id} bullet={b} parent={item.id} siblings={rowIds} first={k === 0} last={k === rows.length - 1} movable={movable} onRemove={() => dispatch({ type: "unrestore", item: item.id, index: b.index })} {...common} />
             ) : (
               <BulletRow key={b.id} bullet={b} parent={item.id} siblings={rowIds} first={k === 0} last={k === rows.length - 1} movable={movable} {...common} />
             ),
           )}
-          {item.restorable.map((r, idx) =>
+          {item.restorable
+            .map((r, idx) => ({ r, idx }))
+            .sort((a, b) => (b.r.rank?.score ?? -1) - (a.r.rank?.score ?? -1))
+            .map(({ r, idx }) =>
             restored.includes(idx) ? null : (
               <li key={`r${idx}`} className="flex items-start gap-2 rounded-lg border border-dashed border-border px-3 py-2 text-sm text-faint">
                 <span className="flex-1">
                   <span className="mr-1.5 text-[10px] font-medium uppercase tracking-wide">Dropped by the tailor</span>
+                  {r.rank && <RankBadge rank={r.rank} />}
                   {r.text}
+                  {r.rank && (r.rank.skip || r.rank.why) && <span className="mt-1 block text-xs">{r.rank.skip || r.rank.why}</span>}
                 </span>
                 <button className="inline-flex items-center gap-1 rounded-full border border-border px-2 py-0.5 text-xs text-muted hover:border-brand/40 hover:text-brand-text" onClick={() => dispatch({ type: "restore", item: item.id, index: idx })}>
                   <Plus className="size-3" /> Add back
@@ -207,13 +217,16 @@ function ItemBlock({ item, section, siblings, first, last, ...common }: Common &
   );
 }
 
-function BulletRow({ n, bullet, parent, siblings, first, last, movable, edits, hidden, dispatch }: Common & { bullet: StudioBullet; parent: string; siblings: string[]; first: boolean; last: boolean; movable: boolean }) {
+const tailorPill = "inline-flex items-center gap-1 rounded-full border border-brand/40 px-2.5 py-0.5 text-xs text-brand-text hover:bg-brand-soft disabled:opacity-60";
+
+/** `onRemove` marks a bullet the user added back: it can be taken out again instead of hidden. */
+function BulletRow({ n, bullet, parent, siblings, first, last, movable, edits, hidden, missing, dispatch, onRemove }: Common & { bullet: StudioBullet; parent: string; siblings: string[]; first: boolean; last: boolean; movable: boolean; onRemove?: () => void }) {
   const shown = bulletShown(bullet, edits);
   const isHidden = hidden.has(bullet.id);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(shown.text);
   const [busy, setBusy] = useState(false);
-  const [rewriting, setRewriting] = useState(false);
+  const [rewriting, setRewriting] = useState<false | "open" | "tailor">(false);
 
   const saveDraft = async () => {
     if (busy) return;
@@ -229,7 +242,7 @@ function BulletRow({ n, bullet, parent, siblings, first, last, movable, edits, h
   };
 
   return (
-    <li data-bullet={bullet.id} className={cn("group rounded-lg border px-3 py-2 text-sm transition-colors", isHidden ? "border-dashed border-border opacity-50" : "border-transparent hover:border-border")}>
+    <li data-bullet={bullet.id} className={cn("group rounded-lg border px-3 py-2 text-sm transition-colors", isHidden ? "border-dashed border-border opacity-50" : onRemove ? "border-emerald-500/30 bg-emerald-500/5" : "border-transparent hover:border-border")}>
       {editing ? (
         <div>
           <textarea
@@ -264,6 +277,8 @@ function BulletRow({ n, bullet, parent, siblings, first, last, movable, edits, h
         </p>
       )}
       <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+        {bullet.rank && <RankBadge rank={bullet.rank} />}
+        {bullet.rank?.why && <span className="text-xs text-faint">{bullet.rank.why}</span>}
         {bullet.change === "new" && shown.source === "tailored" && (
           <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/10 px-2 py-0.5 text-[11px] text-amber-800 dark:text-amber-300" title="No matching bullet in cv.md. Make sure it is true before you send it.">
             <TriangleAlert className="size-3" /> Not in your base CV
@@ -276,6 +291,11 @@ function BulletRow({ n, bullet, parent, siblings, first, last, movable, edits, h
             </span>
           ))}
         {shown.source === "custom" && <span className="rounded-full bg-surface-hover px-2 py-0.5 text-[11px] text-muted">Your wording</span>}
+        {onRemove && !editing && (
+          <button type="button" className={tailorPill} disabled={rewriting === "tailor"} onClick={() => setRewriting("tailor")}>
+            <Sparkles className="size-3" /> Tailor to this job
+          </button>
+        )}
         <span className="flex-1" />
         {bullet.base !== null && bullet.change !== "same" && (
           <div role="radiogroup" aria-label="Wording" className="inline-flex rounded-full border border-border p-0.5 text-[11px]">
@@ -292,7 +312,7 @@ function BulletRow({ n, bullet, parent, siblings, first, last, movable, edits, h
             ))}
           </div>
         )}
-        <button className={iconButton} aria-label="Rewrite with AI" aria-expanded={rewriting} onClick={() => setRewriting((v) => !v)}>
+        <button className={iconButton} aria-label="Rewrite with AI" aria-expanded={rewriting !== false} onClick={() => setRewriting((v) => (v ? false : "open"))}>
           <Sparkles className="size-3.5" />
         </button>
         <button
@@ -305,18 +325,23 @@ function BulletRow({ n, bullet, parent, siblings, first, last, movable, edits, h
         >
           <Pencil className="size-3.5" />
         </button>
-        {movable && <MoveButtons parent={parent} id={bullet.id} siblings={siblings} first={first} last={last} dispatch={dispatch} label="bullet" />}
-        {movable && <HideButton id={bullet.id} hidden={isHidden} dispatch={dispatch} label="bullet" />}
+        {movable && <MoveButtons parent={parent} id={bullet.id} siblings={siblings} first={first} last={last} dispatch={dispatch} label={onRemove ? "added-back bullet" : "bullet"} />}
+        {onRemove ? (
+          <button className={iconButton} aria-label="Remove the added-back bullet" onClick={onRemove}>
+            <Undo2 className="size-3.5" />
+          </button>
+        ) : movable && <HideButton id={bullet.id} hidden={isHidden} dispatch={dispatch} label="bullet" />}
       </div>
-      {rewriting && <RewritePanel n={n} bullet={bullet} current={shown.text} onUse={(text, keywords) => { dispatch({ type: "use", id: bullet.id, use: { kind: "custom", text, keywords } }); setRewriting(false); }} />}
+      {rewriting && <RewritePanel key={rewriting} n={n} bullet={bullet} current={shown.text} missing={missing} tailorNow={rewriting === "tailor"} onUse={(text, keywords) => { dispatch({ type: "use", id: bullet.id, use: { kind: "custom", text, keywords } }); setRewriting(false); }} />}
     </li>
   );
 }
 
 type Proposal = { kind: "idle" } | { kind: "running" } | { kind: "ready"; text: string; keywords: string[]; warning: string | null } | { kind: "failed"; error: string };
-const QUICK = ["Shorter", "Lead with the result", "Plainer wording", "Use a job keyword only if it is true"];
+const TAILOR = "Tailor to this job";
+const QUICK = [TAILOR, "Shorter", "Lead with the result", "Plainer wording", "Use a job keyword only if it is true"];
 
-function RewritePanel({ n, bullet, current, onUse }: { n: string; bullet: StudioBullet; current: string; onUse: (text: string, keywords: string[]) => void }) {
+function RewritePanel({ n, bullet, current, missing, tailorNow, onUse }: { n: string; bullet: StudioBullet; current: string; missing: string[]; tailorNow: boolean; onUse: (text: string, keywords: string[]) => void }) {
   const [instruction, setInstruction] = useState("");
   const [proposal, setProposal] = useState<Proposal>({ kind: "idle" });
   const run = async (text: string) => {
@@ -325,13 +350,19 @@ function RewritePanel({ n, bullet, current, onUse }: { n: string; bullet: Studio
     if (!cliId) return setProposal({ kind: "failed", error: "No AI CLI is set up. Choose one in Config, or edit the wording by hand." });
     setProposal({ kind: "running" });
     try {
-      const r = await fetch(`/api/cv-studio/${encodeURIComponent(n)}/rewrite`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ bulletId: bullet.id, instruction: text, cliId }) });
+      const r = await fetch(`/api/cv-studio/${encodeURIComponent(n)}/rewrite`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ bulletId: bullet.id, instruction: text === TAILOR ? TAILOR_INSTRUCTION : text, missing, cliId }) });
       const body = (await r.json().catch(() => ({}))) as { text?: string; keywords?: string[]; warning?: string | null; error?: string };
       setProposal(r.ok && body.text ? { kind: "ready", text: body.text, keywords: body.keywords ?? [], warning: body.warning ?? null } : { kind: "failed", error: body.error ?? "The rewrite failed." });
     } catch {
       setProposal({ kind: "failed", error: "The rewrite failed. Is the dashboard still running?" });
     }
   };
+  const started = useRef(false);
+  useEffect(() => {
+    if (!tailorNow || started.current) return;
+    started.current = true;
+    run(TAILOR);
+  });
   return (
     <div className="mt-2 rounded-lg border border-brand/30 bg-brand-soft/40 p-2.5" data-testid="rewrite-panel">
       <form
@@ -396,13 +427,19 @@ function Diff({ before, after }: { before: string; after: string }) {
 
 type Polish = { kind: "idle" } | { kind: "running" } | { kind: "ready"; text: string; keywords: string[]; warning: string | null } | { kind: "failed"; error: string };
 
-/** A bullet the user wrote, with an AI "Fix format" that changes only the format. */
-function OwnBulletRow({ row, parent, siblings, first, last, n, dispatch }: { row: OwnRow; parent: string; siblings: string[]; first: boolean; last: boolean; n: string; dispatch: Dispatch }) {
+/** A bullet the user wrote: edit it, let AI fix only its format, or tailor its wording to the job. */
+function OwnBulletRow({ row, parent, siblings, first, last, n, missing, dispatch }: { row: OwnRow; parent: string; siblings: string[]; first: boolean; last: boolean; n: string; missing: string[]; dispatch: Dispatch }) {
+  const [draft, setDraft] = useState<string | null>(null);
   const [polish, setPolish] = useState<Polish>({ kind: "idle" });
-  const fix = async () => {
+  const saveDraft = async () => {
+    const text = draft?.trim();
+    if (text && text !== row.text) dispatch({ type: "set", parent, index: row.own, text, keywords: await keywordsFor(n, text) });
+    setDraft(null);
+  };
+  const ask = async (mode: "polish" | "tailor") => {
     if (polish.kind === "running") return;
     setPolish({ kind: "running" });
-    const r = await askAi<{ text: string; keywords: string[]; warning: string | null }>(n, { mode: "polish", text: row.text });
+    const r = await askAi<{ text: string; keywords: string[]; warning: string | null }>(n, { mode, text: row.text, missing });
     setPolish(r.ok ? { kind: "ready", ...r.data } : { kind: "failed", error: r.error });
   };
   return (
@@ -412,19 +449,46 @@ function OwnBulletRow({ row, parent, siblings, first, last, n, dispatch }: { row
           <span className="mr-1.5 text-[10px] font-medium uppercase tracking-wide text-faint">Yours</span>
           {row.text}
         </span>
-        <button className={iconButton} aria-label="Fix format with AI" title="Fix format with AI (keeps your facts)" disabled={polish.kind === "running"} onClick={fix}>
+        <button className={iconButton} aria-label="Fix format with AI" title="Fix format with AI (keeps your facts)" disabled={polish.kind === "running"} onClick={() => ask("polish")}>
           {polish.kind === "running" ? <Loader2 className="size-3.5 animate-spin" /> : <Sparkles className="size-3.5" />}
+        </button>
+        <button className={iconButton} aria-label="Edit your bullet" onClick={() => setDraft(row.text)}>
+          <Pencil className="size-3.5" />
         </button>
         <MoveButtons parent={parent} id={row.id} siblings={siblings} first={first} last={last} dispatch={dispatch} label="your bullet" />
         <button className={iconButton} aria-label="Remove your bullet" onClick={() => dispatch({ type: "remove", parent, index: row.own })}>
           <Undo2 className="size-3.5" />
         </button>
       </div>
-      {polish.kind === "running" && <p className="mt-1.5 text-xs text-muted">Fixing the format. This uses tokens and can take a minute.</p>}
+      {draft !== null ? (
+        <div className="mt-1.5">
+          <textarea
+            autoFocus
+            rows={3}
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) saveDraft();
+              if (e.key === "Escape") setDraft(null);
+            }}
+            aria-label="Edit your bullet"
+            className="w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm text-foreground focus:border-brand focus:outline-none"
+          />
+          <div className="mt-1.5 flex gap-2">
+            <button type="button" onClick={saveDraft} className="rounded-full bg-brand px-3 py-0.5 text-xs font-medium text-brand-foreground">Use this wording</button>
+            <button type="button" onClick={() => setDraft(null)} className="rounded-full px-3 py-0.5 text-xs text-muted hover:text-foreground">Cancel</button>
+          </div>
+        </div>
+      ) : (
+        <button type="button" className={cn(tailorPill, "mt-1.5")} disabled={polish.kind === "running"} onClick={() => ask("tailor")}>
+          <Sparkles className="size-3" /> Tailor to this job
+        </button>
+      )}
+      {polish.kind === "running" && <p className="mt-1.5 text-xs text-muted">Your AI CLI is working on this bullet. This uses tokens and can take a minute.</p>}
       {polish.kind === "failed" && <p role="alert" className="mt-1.5 text-xs text-red-700 dark:text-red-300">{polish.error}</p>}
       {polish.kind === "ready" && (
         <div className="mt-2 rounded-md border border-border bg-background p-2">
-          <p className="leading-relaxed text-foreground" aria-label="Suggested format fix"><Diff before={row.text} after={polish.text} /></p>
+          <p className="leading-relaxed text-foreground" aria-label="Suggested wording"><Diff before={row.text} after={polish.text} /></p>
           {polish.warning && <p role="status" className="mt-1.5 text-xs text-amber-800 dark:text-amber-300">{polish.warning}</p>}
           <div className="mt-1.5 flex gap-2">
             <button onClick={() => { dispatch({ type: "set", parent, index: row.own, text: polish.text, keywords: polish.keywords }); setPolish({ kind: "idle" }); }} className="rounded-full bg-brand px-3 py-0.5 text-xs font-medium text-brand-foreground">Accept</button>

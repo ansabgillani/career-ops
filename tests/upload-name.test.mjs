@@ -147,6 +147,8 @@ test('cv.upload_copy and the full name are read from the profile', (t) => {
   assert.deepEqual(readUploadCopySettings(profile), { fullName: 'Jane DOE', uploadCopy: true });
   writeFileSync(profile, 'candidate:\n  full_name: Jane Doe\n');
   assert.deepEqual(readUploadCopySettings(profile), { fullName: 'Jane Doe', uploadCopy: false });
+  writeFileSync(profile, 'candidate:\n  full_name: Jane Mary Ann Doe\ncv:\n  file_name: Jane Doe\n');
+  assert.equal(readUploadCopySettings(profile).fullName, 'Jane Doe', 'cv.file_name wins over the full name');
   writeFileSync(profile, 'cv:\n  upload_copy: "yes"\n');
   assert.equal(readUploadCopySettings(profile).uploadCopy, false);
   assert.match(readUploadCopySettings(profile).invalid, /cv\.upload_copy "yes" is not true or false/);

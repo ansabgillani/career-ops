@@ -7,12 +7,13 @@ import { ArrowLeft, ExternalLink } from "lucide-react";
 import { PageFrame } from "@/components/page-frame";
 import { BackLink } from "@/components/back-link";
 import { MarkPdfReadyButton } from "@/components/mark-pdf-ready-button";
+import { ApplyNowButton } from "@/components/apply-now-button";
 import { CvPdfFileActions } from "@/components/cv-pdf-file-actions";
 import { saveStatus } from "@/lib/pipeline-status.mjs";
 import { appliedWriteAllowed } from "@/lib/applied-confirm.mjs";
 
 type CopyItem = { label: string; text: string };
-type PdfFile = { relativePath: string; downloadHref: string } | null;
+type PdfFile = { filePath: string; downloadHref: string } | null;
 type Tip = { portal: string; tip: string };
 
 const PILL =
@@ -118,6 +119,11 @@ export function ApplyChecklist({
       </Section>
 
       <Section title="Resume and cover letter">
+        {resume && reportNum != null && (
+          <div className="mb-4 flex flex-wrap items-center gap-2">
+            <ApplyNowButton report={reportNum} className={PILL} />
+          </div>
+        )}
         <PdfRow label="Resume" file={resume} empty="No resume in the PDF index for this report." />
         <PdfRow label="Cover letter" file={cover} empty="No cover letter in the PDF index for this report." />
       </Section>
@@ -211,8 +217,8 @@ function PdfRow({ label, file, empty }: { label: string; file: PdfFile; empty: s
         View
       </a>
       <CvPdfFileActions viewHref={file.downloadHref} className={PILL} />
-      <CopyButton text={file.relativePath} label="Copy path" />
-      <span className="font-mono text-xs text-faint">{file.relativePath}</span>
+      <CopyButton text={file.filePath} label="Copy path" />
+      <span className="font-mono text-xs text-faint">{file.filePath.split("/").pop()}</span>
     </div>
   );
 }

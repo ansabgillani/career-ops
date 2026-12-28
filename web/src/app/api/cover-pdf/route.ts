@@ -1,6 +1,8 @@
 import { NextRequest } from "next/server";
 import fs from "node:fs";
 import path from "node:path";
+import { autoFillApplyNow } from "@/lib/apply/apply-now";
+import { uploadNameForCv } from "@/lib/apply/cv";
 import { resolveTailoredCover } from "@/lib/apply/cover";
 import { companySlug } from "@/lib/company-slug.mjs";
 import { inlineDisposition } from "@/lib/content-disposition.mjs";
@@ -52,7 +54,7 @@ export async function GET(req: NextRequest) {
       status: 200,
       headers: {
         "Content-Type": "application/pdf",
-        "Content-Disposition": inlineDisposition(path.basename(file)),
+        "Content-Disposition": inlineDisposition(uploadNameForCv({ application, kind: "cover" })),
         "Cache-Control": "no-store",
       },
     });
@@ -131,5 +133,6 @@ export async function POST(req: Request) {
   if (/over its page budget|Overflow draft:/i.test(result.out)) {
     return NextResponse.json({ error: "This letter runs past one page, so the PDF was not saved. Shorten the draft (fewer bullets or a shorter middle section) or draft it again with the Founder-direct tone, then save again." }, { status: 422 });
   }
+  if (report != null) await autoFillApplyNow(report);
   return NextResponse.json({ url: `/api/cover-pdf?application=${encodeURIComponent(n)}&t=${Date.now()}`, warning: factWarning });
 }

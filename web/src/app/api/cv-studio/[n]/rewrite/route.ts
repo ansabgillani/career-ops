@@ -2,11 +2,12 @@ import { NextResponse } from "next/server";
 import { readJsonObject } from "@/lib/json-body";
 import { claimsAddedTo, keywordsInText, loadStudio, missingDataFolderMessage, unsupportedRewriteClaims } from "@/lib/cv-studio/server";
 import { runRewrite } from "@/lib/cv-studio/rewrite-run";
-import { buildPolishPrompt, buildRewritePrompt, buildSuggestPrompt, MAX_INSTRUCTION, parseRewrite, parseRewrites } from "@/lib/cv-studio/rewrite.mjs";
+import { buildPolishPrompt, buildRewritePrompt, buildSuggestPrompt, MAX_INSTRUCTION, parseRewrite, parseRewrites, TAILOR_INSTRUCTION } from "@/lib/cv-studio/rewrite.mjs";
+import { restoredBullet } from "@/lib/cv-studio/studio.mjs";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export const maxDuration = 150;
+export const maxDuration = 270;
 
 type RouteContext = { params: Promise<{ n: string }> };
 
@@ -24,7 +25,7 @@ const MAX_TEXT = 1000;
 export async function POST(req: Request, { params }: RouteContext) {
   const n = (await params).n;
   const body = await readJsonObject<{ mode?: unknown; bulletId?: unknown; instruction?: unknown; cliId?: unknown; text?: unknown; itemId?: unknown; missing?: unknown }>(req);
-  if (body?.mode === "polish" || body?.mode === "suggest") return extraMode(n, body);
+  if (body?.mode === "polish" || body?.mode === "tailor" || body?.mode === "suggest") return extraMode(n, body);
   if (!body || typeof body.bulletId !== "string" || typeof body.instruction !== "string" || typeof body.cliId !== "string") {
     return NextResponse.json({ error: "bulletId, instruction and cliId required" }, { status: 400 });
   }
@@ -35,25 +36,40 @@ export async function POST(req: Request, { params }: RouteContext) {
 
   const load = await loadStudio(n);
   if (!load.ok) return NextResponse.json({ error: load.reason }, { status: 404 });
-  const bullet = load.doc.sections.flatMap((s) => s.items.flatMap((i) => i.bullets)).find((b) => b.id === body.bulletId);
+  const bullet = load.doc.sections.flatMap((s) => s.items.flatMap((i) => [...i.bullets, ...i.restorable.map((_, k) => restoredBullet(i, k))])).find((b) => b.id === body.bulletId);
   if (!bullet) return NextResponse.json({ error: "unknown bullet" }, { status: 404 });
 
-  const run = await runRewrite(body.cliId, buildRewritePrompt({ instruction, base: bullet.base, tailored: bullet.tailored, keywords: load.doc.keywords }));
-  if (!run.ok) {
-    if (run.detail) console.error(`cv-studio rewrite ${run.reason}: ${run.detail}`);
-    return NextResponse.json({ error: MESSAGES[run.reason] }, { status: 502 });
+  // One unsupported word used to throw the whole rewrite away. Ask once more
+  // without it before giving up.
+  let avoid: string[] = [];
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const run = await runRewrite(body.cliId, buildRewritePrompt({ instruction, base: bullet.base, tailored: bullet.tailored, keywords: load.doc.keywords, missing: reportKeywords(load.doc.keywords, body.missing), avoid }));
+    if (!run.ok) {
+      if (run.detail) console.error(`cv-studio rewrite ${run.reason}: ${run.detail}`);
+      return NextResponse.json({ error: MESSAGES[run.reason] }, { status: 502 });
+    }
+    const text = parseRewrite(run.reply);
+    if (!text) return NextResponse.json({ error: MESSAGES["no-answer"] }, { status: 422 });
+    const check = await unsupportedRewriteClaims(text, [bullet.base, bullet.tailored].filter((t) => t !== null).join("\n"));
+    if (!check.claims.length) {
+      const warning = [run.warning, check.warning].filter((item) => item).join(" ") || null;
+      return NextResponse.json({ text, keywords: (await keywordsInText(n, text)) ?? [], warning });
+    }
+    avoid = check.claims;
   }
-  const text = parseRewrite(run.reply);
-  if (!text) return NextResponse.json({ error: MESSAGES["no-answer"] }, { status: 422 });
-  const check = await unsupportedRewriteClaims(text, [bullet.base, bullet.tailored].filter((t) => t !== null).join("\n"));
-  if (check.claims.length) return NextResponse.json({ error: `${MESSAGES.unsupported} ${check.claims.join(", ")}.`, claims: check.claims }, { status: 422 });
-  const warning = [run.warning, check.warning].filter((item) => item).join(" ") || null;
-  return NextResponse.json({ text, keywords: (await keywordsInText(n, text)) ?? [], warning });
+  return NextResponse.json({ error: `${MESSAGES.unsupported} ${avoid.join(", ")}.`, claims: avoid }, { status: 422 });
+}
+
+/** Only the report's own keywords, whatever the client sent. */
+function reportKeywords(keywords: string[], sent: unknown): string[] {
+  const asked = Array.isArray(sent) ? sent : [];
+  return keywords.filter((k) => asked.includes(k));
 }
 
 type ExtraBody = { mode?: unknown; cliId?: unknown; text?: unknown; itemId?: unknown; missing?: unknown };
 
 // "polish": fix the format of a bullet the user wrote, adding no claim.
+// "tailor": reword a bullet the user wrote for this job, adding no claim.
 // "suggest": new bullets for one role that cover missing job keywords, each
 // one checked against cv.md the same way a rewrite is; a flagged one is dropped.
 async function extraMode(n: string, body: ExtraBody) {
@@ -65,23 +81,24 @@ async function extraMode(n: string, body: ExtraBody) {
   const items = load.doc.sections.flatMap((s) => s.items);
   const allBullets = items.flatMap((i) => i.bullets.map((b) => b.tailored));
 
-  if (body.mode === "polish") {
+  if (body.mode === "polish" || body.mode === "tailor") {
     const text = typeof body.text === "string" ? body.text.trim().slice(0, MAX_TEXT) : "";
     if (!text) return NextResponse.json({ error: "text required" }, { status: 400 });
-    const run = await runRewrite(body.cliId, buildPolishPrompt({ text, examples: allBullets }));
+    const prompt = body.mode === "tailor"
+      ? buildRewritePrompt({ instruction: TAILOR_INSTRUCTION, base: null, tailored: text, keywords: load.doc.keywords, missing: reportKeywords(load.doc.keywords, body.missing) })
+      : buildPolishPrompt({ text, examples: allBullets });
+    const run = await runRewrite(body.cliId, prompt);
     if (!run.ok) return NextResponse.json({ error: MESSAGES[run.reason] }, { status: 502 });
     const fixed = parseRewrite(run.reply);
     if (!fixed) return NextResponse.json({ error: MESSAGES["no-answer"] }, { status: 422 });
     const added = await claimsAddedTo(fixed, text);
-    if (added.length) return NextResponse.json({ error: `The fix was discarded because it adds ${added.join(", ")}, which your bullet does not say.` }, { status: 422 });
+    if (added.length) return NextResponse.json({ error: `The new wording was discarded because it adds ${added.join(", ")}, which your bullet does not say.` }, { status: 422 });
     return NextResponse.json({ text: fixed, keywords: (await keywordsInText(n, fixed)) ?? [], warning: run.warning });
   }
 
   const item = items.find((i) => i.id === body.itemId && i.kind === "entry");
   if (!item) return NextResponse.json({ error: "unknown entry" }, { status: 404 });
-  // Only the report's own keywords, whatever the client sent.
-  const asked = Array.isArray(body.missing) ? body.missing.filter((k): k is string => typeof k === "string") : [];
-  const missing = load.doc.keywords.filter((k) => asked.includes(k));
+  const missing = reportKeywords(load.doc.keywords, body.missing);
   if (!missing.length) return NextResponse.json({ suggestions: [], warning: null });
   const evidence = [...item.bullets.map((b) => b.base ?? b.tailored), ...item.restorable.map((r) => r.text)];
   const run = await runRewrite(body.cliId, buildSuggestPrompt({ role: item.label, evidence, missing }));

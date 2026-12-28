@@ -35,6 +35,7 @@ export { resolveUserPath };
 import { extractSkills } from './skill-extract.mjs';
 import { collapseMarkdownLinks } from './verify-cv-facts.mjs';
 import { headingText, normalizePandocLine, toPlainText } from './lib/cv-markdown.mjs';
+import { TERM_EQUIVALENTS } from './lib/term-equivalents.mjs';
 import { NEXT_REPORT_SECTION_RE } from './lib/jd-archive-section.mjs';
 import { decodeEntities } from './providers/_html-entities.mjs';
 
@@ -50,19 +51,7 @@ function shellExampleArg(value) {
  * Small, deliberately conservative map of interchangeable ATS surface forms.
  * Each inner array is one equivalence group; matching is bidirectional.
  */
-export const SYNONYMS = [
-  ['javascript', 'js'],
-  ['typescript', 'ts'],
-  ['kubernetes', 'k8s'],
-  ['machine learning', 'ml'],
-  ['ci/cd', 'cicd'],
-  ['infrastructure as code', 'iac'],
-  ['natural language processing', 'nlp'],
-  ['large language model', 'large language models', 'llm'],
-  ['amazon web services', 'aws'],
-  ['google cloud platform', 'gcp'],
-  ['postgresql', 'postgres'],
-];
+export const SYNONYMS = TERM_EQUIVALENTS;
 
 /**
  * Lowercase and collapse internal runs of whitespace to single spaces.

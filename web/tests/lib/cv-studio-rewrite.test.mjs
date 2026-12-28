@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import "../helpers/web-ts-alias-loader.mjs";
-import { buildRewritePrompt, parseRewrite, rewriteGate, unsupportedClaims } from "../../src/lib/cv-studio/rewrite.mjs";
+import { buildRewritePrompt, MAX_INSTRUCTION, parseRewrite, rewriteGate, TAILOR_INSTRUCTION, unsupportedClaims } from "../../src/lib/cv-studio/rewrite.mjs";
 import { voiceIssues } from "../../../cv-voice.mjs";
 import { fencingReport } from "../../src/lib/cli-fencing.mjs";
 import { CAPS } from "../../src/lib/worker-capabilities.mjs";
@@ -158,4 +158,17 @@ test("polish and suggest prompts carry their data, and parseRewrites returns eve
   assert.match(suggest, /\["CI\/CD"\]/);
   assert.match(suggest, /\["Ran deploys"\]/);
   assert.deepEqual(parseRewrites('{"bullet": "<the rewritten bullet>"} {"bullet": "A"} {"bullet": "B"} {"bullet": "A"}'), ["A", "B"]);
+});
+
+test("tailoring names the keywords the CV still lacks, and only when there are some", () => {
+  const prompt = buildRewritePrompt({ instruction: TAILOR_INSTRUCTION, ...SOURCE, keywords: ["CI/CD", "Kubernetes"], missing: ["Kubernetes"] });
+  assert.match(prompt, /does not show these yet.*\["Kubernetes"\]/);
+  assert.doesNotMatch(buildRewritePrompt({ instruction: "Shorter", ...SOURCE, keywords: ["CI/CD"] }), /does not show these yet/);
+  assert.ok(TAILOR_INSTRUCTION.length <= MAX_INSTRUCTION, "the route cuts a longer instruction short");
+});
+
+test("a second try is told which wording to leave out", () => {
+  const input = { instruction: "Tailor", base: "Built search", tailored: "Built search", keywords: [] };
+  assert.match(buildRewritePrompt({ ...input, avoid: ["pinecone"] }), /Leave this wording out.*\["pinecone"\]/);
+  assert.doesNotMatch(buildRewritePrompt(input), /Leave this wording out/);
 });

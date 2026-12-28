@@ -34,6 +34,8 @@ export function parseBaseCv(md, cvMarkdown) {
       }
       const bullet = BULLET.exec(line);
       if (bullet && current) current.bullets.push(toPlainText(bullet[1]));
+      // An indented line under a bullet is the rest of it (Pandoc wraps at 72 columns).
+      else if (current?.bullets.length && /^\s+\S/.test(line)) current.bullets.push(`${current.bullets.pop()} ${toPlainText(line.trim())}`);
     }
   }
   return { summary: summaryOf(md, headingText, normalizePandocLine, toPlainText), entries };

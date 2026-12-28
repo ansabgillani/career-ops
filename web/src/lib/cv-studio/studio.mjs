@@ -16,8 +16,9 @@
  *
  * @typedef {"same"|"edited"|"new"} Change
  * @typedef {{id: string, tailored: string, base: string|null, change: Change, similarity: number,
- *            keywords: {tailored: string[], base: string[]}, drivenBy: string[]}} StudioBullet
- * @typedef {{text: string, keywords: string[]}} Restorable
+ *            keywords: {tailored: string[], base: string[]}, drivenBy: string[], rank?: Rank}} StudioBullet
+ * @typedef {{score: number, need: string, why: string, skip?: string}} Rank how relevant the AI scored a cv.md bullet for this job
+ * @typedef {{text: string, keywords: string[], rank?: Rank}} Restorable
  * @typedef {{id: string, kind: "entry"|"tag"|"text", label: string, ownKeywords: string[],
  *            bullets: StudioBullet[], restorable: Restorable[]}} StudioItem
  * @typedef {{id: string, title: string, kind: string, items: StudioItem[]}} StudioSection
@@ -54,7 +55,7 @@ export function similarity(a, b) {
   return both / (A.size + B.size - both);
 }
 
-function sameCompany(a, b) {
+export function sameCompany(a, b) {
   const x = a.toLowerCase().trim();
   const y = b.toLowerCase().trim();
   return Boolean(x && y) && (x === y || x.includes(y) || y.includes(x));
@@ -88,10 +89,11 @@ export function alignBullets(tailored, base) {
 
 /**
  * @param {{tree: BlockTree, base: BaseCv, keywords: string[], sourceHash: string,
- *          keywordsIn: (text: string) => string[], itemText: (itemId: string) => string, fixedText: string}} input
+ *          keywordsIn: (text: string) => string[], itemText: (itemId: string) => string, fixedText: string,
+ *          rankOf?: (company: string, text: string) => Rank|undefined}} input
  * @returns {StudioDoc}
  */
-export function buildStudioDoc({ tree, base, keywords, sourceHash, keywordsIn, itemText, fixedText }) {
+export function buildStudioDoc({ tree, base, keywords, sourceHash, keywordsIn, itemText, fixedText, rankOf = () => undefined }) {
   const bullet = (b, original, score) => {
     const kt = keywordsIn(b.text);
     const kb = original === null ? [] : keywordsIn(original);
@@ -111,14 +113,15 @@ export function buildStudioDoc({ tree, base, keywords, sourceHash, keywordsIn, i
       }
       const entry = item.kind === "entry" && s.kind === "experience" ? base.entries.find((e) => sameCompany(e.company, item.label)) : undefined;
       const originals = entry?.bullets ?? [];
+      const ranked = (text) => { const rank = entry && rankOf(entry.company, text); return rank ? { rank } : {}; };
       const { pairs, scores, unused } = alignBullets(item.bullets.map((b) => b.text), originals);
       return {
         id: item.id,
         kind: item.kind,
         label: item.label,
         ownKeywords,
-        bullets: item.bullets.map((b, k) => bullet(b, pairs[k] === null ? null : originals[pairs[k]], scores[k])),
-        restorable: item.bullets.length ? unused.map((j) => ({ text: originals[j], keywords: keywordsIn(originals[j]) })) : [],
+        bullets: item.bullets.map((b, k) => (pairs[k] === null ? bullet(b, null, 0) : { ...bullet(b, originals[pairs[k]], scores[k]), ...ranked(originals[pairs[k]]) })),
+        restorable: item.bullets.length ? unused.map((j) => ({ text: originals[j], keywords: keywordsIn(originals[j]), ...ranked(originals[j]) })) : [],
       };
     }),
   }));
@@ -136,6 +139,20 @@ export function buildStudioDoc({ tree, base, keywords, sourceHash, keywordsIn, i
  */
 export function restoredId(itemId, index) {
   return `${itemId}r${index}`;
+}
+
+/**
+ * An added-back bullet as an ordinary one, so the same rewording, AI rewrite
+ * and keyword count work on it. Its tailored text is the cv.md text until the
+ * user rewords it.
+ *
+ * @param {StudioItem} item
+ * @param {number} index into the item's `restorable`
+ * @returns {StudioBullet}
+ */
+export function restoredBullet(item, index) {
+  const { text, keywords, rank } = item.restorable[index];
+  return { id: restoredId(item.id, index), tailored: text, base: text, change: "same", similarity: 1, keywords: { tailored: keywords, base: keywords }, drivenBy: [], ...(rank ? { rank } : {}) };
 }
 
 /**
@@ -287,8 +304,10 @@ export function studioReducer(edits, action, doc) {
     case "unrestore": {
       const id = restoredId(action.item, action.index);
       const order = edits.order[action.item];
+      const { [id]: _dropped, ...use } = edits.use;
       return {
         ...edits,
+        use,
         restored: { ...edits.restored, [action.item]: (edits.restored[action.item] ?? []).filter((i) => i !== action.index) },
         order: order?.includes(id) ? { ...edits.order, [action.item]: order.filter((x) => x !== id) } : edits.order,
       };
@@ -408,11 +427,11 @@ export function resolveStudio(doc, edits) {
           if (shown.source !== "tailored") text[b.id] = shown.text;
           if (!hidden.has(b.id)) shown.keywords.forEach((k) => found.add(k));
         }
-        const restored = (edits.restored[item.id] ?? []).filter((i) => item.restorable[i]);
+        const restored = (edits.restored[item.id] ?? []).filter((i) => item.restorable[i]).map((i) => ({ id: restoredId(item.id, i), ...bulletShown(restoredBullet(item, i), edits) }));
         const own = item.kind === "entry" ? extrasOf(edits, item.id) : [];
         if (restored.length || own.length) {
-          added[item.id] = [...restored.map((i) => ({ id: restoredId(item.id, i), text: item.restorable[i].text })), ...own.map(({ id, text }) => ({ id, text }))];
-          restored.forEach((i) => item.restorable[i].keywords.forEach((k) => found.add(k)));
+          added[item.id] = [...restored.map(({ id, text }) => ({ id, text })), ...own.map(({ id, text }) => ({ id, text }))];
+          restored.forEach((b) => b.keywords.forEach((k) => found.add(k)));
           own.filter((e) => !hidden.has(e.id)).forEach((e) => e.keywords.forEach((k) => found.add(k)));
         }
       }

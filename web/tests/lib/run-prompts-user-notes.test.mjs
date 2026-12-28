@@ -35,3 +35,16 @@ test("notes holding the posting text resolve the unreadable-JD stop", () => {
 test("the full evaluation prompt applies the user's house rules", () => {
   assert.match(buildPrompt({ kind: "evaluate", input: "https://example.com/job", memory: "", today: "2026-12-15" }), /read modes\/_custom\.md if it exists/);
 });
+
+test("the CV prompt reads the user's house rules and lets them win", () => {
+  const prompt = buildPrompt({ kind: "pdf", input: "213", memory: "", today: "2026-12-26", reportFile: "reports/213-x.md" });
+  assert.match(prompt, /modes\/_custom\.md/);
+  assert.match(prompt, /never shorten a project bullet by cutting its result/i);
+});
+
+test("the CV prompt asks for XYZ bullets in one language", () => {
+  const prompt = buildPrompt({ kind: "pdf", input: "213", memory: "", today: "2026-12-27", reportFile: "reports/213-x.md" });
+  assert.match(prompt, /follows XYZ/);
+  assert.match(prompt, /Write the CV in one language/);
+  assert.match(prompt, /never add the original, not even in parentheses/);
+});

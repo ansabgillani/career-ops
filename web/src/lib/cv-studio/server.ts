@@ -8,10 +8,13 @@ import { resolveCodeRoot } from "@/lib/core/code-root.mjs";
 import { dataFolderMissingMessage, unsafeDataRootMessage } from "@/lib/core/data-root.mjs";
 import { atomicWrite } from "@/lib/core/safe-write";
 import { resolvePdfIndexPath } from "@/lib/core/pdf-index";
+import { autoFillApplyNow } from "@/lib/apply/apply-now";
+import { uploadNameForCv } from "@/lib/apply/cv";
 import { matchesTailoredCv, sortNewestFirst } from "@/lib/apply/cv-match.mjs";
 import { markTrackerReady, spawnGeneratePdf, undeliveredRenderError } from "@/lib/pdf-render.mjs";
 import { escapeHtml, htmlText, parseBlocks, renderBlocks, type BlockTree } from "./html-blocks.mjs";
 import { parseBaseCv } from "./base-cv.mjs";
+import { bulletList, rankingRows, type RankRow } from "@/lib/bullet-ranking.mjs";
 import { unsupportedClaims } from "./rewrite.mjs";
 import { withPdfExport } from "./put-order.mjs";
 import { restoreFullPdfIndex } from "./restore-pdf.mjs";
@@ -98,6 +101,31 @@ function editsPath(reportNum: string) {
   return path.join(careerOpsRoot(), ".career-ops-web", "cv-studio", `${reportNum}.json`);
 }
 
+function rankingPath(reportNum: string) {
+  return path.join(careerOpsRoot(), ".career-ops-web", "cv-ranking", `${reportNum}.json`);
+}
+
+/** cv.md's experience bullets, numbered for the AI to score. */
+export async function rankableBullets(): Promise<string> {
+  return bulletList(parseBaseCv(fs.readFileSync(path.join(careerOpsRoot(), "cv.md"), "utf8"), await coreModule("lib/cv-markdown")));
+}
+
+/** Keep the scores a CV was built with, for the Studio to show. A CV without scores clears the last ones. */
+export function saveRanking(reportNum: string, rows: RankRow[]) {
+  const file = rankingPath(reportNum);
+  if (!rows.length) return fs.rmSync(file, { force: true });
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  atomicWrite(file, JSON.stringify({ v: 1, rows }, null, 1));
+}
+
+function readRanking(reportNum: string): RankRow[] {
+  try {
+    return rankingRows(JSON.parse(fs.readFileSync(rankingPath(reportNum), "utf8")));
+  } catch {
+    return [];
+  }
+}
+
 function companyOf(reportText: string, slug: string) {
   return reportText.match(/^#\s.*?:\s*(.+?)\s+(?:--|—|–)\s+/m)?.[1]?.trim() ?? slug;
 }
@@ -146,7 +174,9 @@ export async function loadStudio(n: string): Promise<StudioLoad> {
   const fixedText = htmlText(withoutStyle);
 
   const sourceHash = crypto.createHash("sha256").update(html).digest("hex").slice(0, 16);
-  const doc = buildStudioDoc({ tree, base, keywords, sourceHash, keywordsIn, itemText, fixedText });
+  const ranking = readRanking(id.reportNum);
+  const rankOf = (company: string, text: string) => ranking.find((r) => r.company === company && r.text === text);
+  const doc = buildStudioDoc({ tree, base, keywords, sourceHash, keywordsIn, itemText, fixedText, rankOf });
 
   let raw: unknown = null;
   try {
@@ -307,5 +337,6 @@ export async function renderEditedPdf(load: Extract<StudioLoad, { ok: true }>, e
   const mark = await markTrackerReady({ spawnFn: spawn, execPath: process.execPath, coreRoot: resolveCodeRoot(process.cwd(), process.env), dataRoot: root, reportNum: load.reportNum });
   if (!mark.ok) warnings.push(`PDF rendered, but the tracker's PDF column was not updated${mark.data?.error ? `: ${mark.data.error}` : "."}`);
   const index = await pdfPathStatusForReport(load.reportNum);
-  return { ok: true, pdf: path.basename(editedPdf), indexed: index.status === "found" && index.path === path.resolve(editedPdf), warnings };
+  await autoFillApplyNow(Number(load.reportNum));
+  return { ok: true, pdf: uploadNameForCv({ report: load.reportNum }), indexed: index.status === "found" && index.path === path.resolve(editedPdf), warnings };
 }

@@ -797,7 +797,8 @@ export function readUploadCopySettings(profilePath) {
   } catch {
     return { fullName: '', uploadCopy: false };
   }
-  const fullName = typeof doc?.candidate?.full_name === 'string' ? doc.candidate.full_name.trim() : '';
+  // cv.file_name is an optional shorter name for the file only.
+  const fullName = [doc?.cv?.file_name, doc?.candidate?.full_name].find((v) => typeof v === 'string' && v.trim())?.trim() ?? '';
   const raw = doc?.cv?.upload_copy;
   if (raw == null || typeof raw === 'boolean') return { fullName, uploadCopy: raw === true };
   return { fullName, uploadCopy: false, invalid: `cv.upload_copy "${raw}" is not true or false` };

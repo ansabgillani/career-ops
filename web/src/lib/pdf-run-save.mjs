@@ -3,11 +3,11 @@
  * cancel() can flip closed during the build. Do not save or render after that.
  *
  * @param {{
- *   build: () => Promise<{ ok: true, html: string, warnings: string[], ats: { html: string, finalPdf: string } | null } | { ok: false, error: string }>,
+ *   build: () => Promise<{ ok: true, html: string, warnings: string[], ranking?: import("./bullet-ranking.mjs").RankRow[], ats: { html: string, finalPdf: string } | null } | { ok: false, error: string }>,
  *   isClosed: () => boolean,
  *   onError: (message: string) => void,
  *   onWarnings: (warnings: string[]) => void,
- *   save: (built: { html: string }) => boolean,
+ *   save: (built: { html: string, ranking?: import("./bullet-ranking.mjs").RankRow[] }) => boolean,
  *   render: (built: { ats: { html: string, finalPdf: string } | null }) => Promise<unknown>,
  * }} args
  */

@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { FileDown, Loader2, FileText, RotateCcw, SlidersHorizontal, TriangleAlert } from "lucide-react";
 import { useJobs } from "@/components/jobs/job-store";
 import { CostBadge } from "@/components/cost/cost-badge";
+import { ApplyNowButton } from "@/components/apply-now-button";
 import { CvPdfFileActions } from "@/components/cv-pdf-file-actions";
 import { isPageOverflow, pdfButtonState, pdfJobRefreshesReport, type PdfFailure } from "@/lib/pdf-button-state.mjs";
 import { pipelineQuery } from "@/lib/pipeline-navigation.mjs";
@@ -15,7 +16,7 @@ const quietPill =
 
 // Fires the real career-ops `pdf` mode (worker kind "pdf") to generate an
 // ATS-optimized CV tailored to THIS offer → output/cv-… + marks the tracker.
-export function GeneratePdfButton({ n, company, onDisk }: { n: string; company: string; onDisk: boolean }) {
+export function GeneratePdfButton({ n, company, onDisk, reportNum = null }: { n: string; company: string; onDisk: boolean; reportNum?: number | null }) {
   const { jobs, startJob } = useJobs();
   const router = useRouter();
   const listQuery = pipelineQuery(useSearchParams().toString());
@@ -31,7 +32,8 @@ export function GeneratePdfButton({ n, company, onDisk }: { n: string; company: 
     window.addEventListener("co-job-done", onDone);
     return () => window.removeEventListener("co-job-done", onDone);
   }, [n, router, studioHref, jobQuery]);
-  const viewHref = `/api/cv-pdf?n=${encodeURIComponent(n)}&company=${encodeURIComponent(company)}`;
+  // n is the tracker row number; the PDF index is keyed by report number, and the two can differ.
+  const viewHref = `/api/cv-pdf?n=${encodeURIComponent(reportNum ?? n)}&company=${encodeURIComponent(company)}`;
   const job = useMemo(
     () => jobs.filter((j) => j.kind === "pdf" && j.input === n).sort((a, b) => b.startedAt - a.startedAt)[0],
     [jobs, n],
@@ -60,6 +62,7 @@ export function GeneratePdfButton({ n, company, onDisk }: { n: string; company: 
           <FileText className="size-3.5" /> View tailored CV
         </a>
         <CvPdfFileActions viewHref={viewHref} className={quietPill} />
+        {reportNum != null && <ApplyNowButton report={reportNum} className={quietPill} />}
         <Link
           href={studioHref}
           className="inline-flex items-center justify-center gap-1.5 rounded-full border border-brand/40 bg-brand-soft px-3 py-1 text-xs font-medium text-brand-text transition-colors hover:bg-brand-soft/70 max-sm:min-h-[44px]"

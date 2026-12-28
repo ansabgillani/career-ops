@@ -24,7 +24,7 @@ export function attachmentDisposition(filename) {
   return contentDisposition("attachment", filename);
 }
 
-export function cvPdfDisposition(file, downloadFlag) {
-  const filename = path.basename(file);
+export function cvPdfDisposition(file, downloadFlag, name) {
+  const filename = name || path.basename(file);
   return downloadFlag === "1" ? attachmentDisposition(filename) : inlineDisposition(filename);
 }

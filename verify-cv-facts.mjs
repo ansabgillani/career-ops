@@ -17,6 +17,7 @@ import { isAbsolute, join, basename } from 'path';
 import { fileURLToPath } from 'url';
 import { isMainModule } from './lib/is-main-module.mjs';
 import { getCareerOpsRoot } from './path-resolver.mjs';
+import { equivalentNames } from './lib/term-equivalents.mjs';
 import { findExperienceSections, headingText, boldLineText, toPlainText, normalizePandocLine } from './lib/cv-markdown.mjs';
 
 // Two roots, because this gate compares user-layer files against a user-layer
@@ -3824,7 +3825,10 @@ export function verifyFacts(targetText, {
     .map(text => collapseMarkdownLinks(stripMarkup(text, { keepLineBreaks: true, keepBlankLines: true })))
     .join('\n'));
   const allowedFacts = new Set(config.allow_facts.map(normalizeFact));
-  const unsourced = ({ value }) => !sourceContainsFact(sourceLookup, value) && !allowedFacts.has(value);
+  // A tool the source names under its other name is sourced: "RAG" in cv.md backs
+  // "retrieval-augmented generation". Employers, titles and dates get no such reading.
+  const underOtherName = ({ kind, value }) => kind === 'tool' && equivalentNames(value).some(name => sourceContainsFact(sourceLookup, name));
+  const unsourced = (claim) => !sourceContainsFact(sourceLookup, claim.value) && !allowedFacts.has(claim.value) && !underOtherName(claim);
   const fieldClaims = structuredFieldClaims(targetText).filter(unsourced);
   const associations = structuredAssociationClaims(targetText, sourceTexts, config);
   const skillClaims = skillToolClaims(targetText);

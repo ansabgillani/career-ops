@@ -8,6 +8,8 @@ import { atsPdfPath } from "./apply/ats-pdf.mjs";
 import { PAGE_FORMATS } from "./page-formats.mjs";
 import { flaggedClaims, dropFlagged, repairPrompt } from "./cv-fact-repair.mjs";
 import { extractJsonObject } from "./extract-json-object.mjs";
+import { applyRanking } from "./bullet-ranking.mjs";
+import { parseBaseCv } from "./cv-studio/base-cv.mjs";
 
 async function loadCore(coreRoot, fileName) {
   const href = pathToFileURL(path.join(coreRoot, fileName)).href;
@@ -156,7 +158,7 @@ function structureWarnings(structure) {
  * @param {string} args.finalPdf
  * @param {boolean} [args.ats]
  * @param {((prompt: string) => Promise<string|null>)|null} [args.askAi] one-shot CLI call used to reword claims the fact gate would block
- * @returns {Promise<{ok: true, html: string, warnings: string[], ats: {html: string, finalPdf: string}|null, scratchDir?: string} | {ok: false, error: string}>}
+ * @returns {Promise<{ok: true, html: string, warnings: string[], ranking?: import("./bullet-ranking.mjs").RankRow[], ats: {html: string, finalPdf: string}|null, scratchDir?: string} | {ok: false, error: string}>}
  */
 export async function materializeTailoredCv({
   envelope,
@@ -185,13 +187,8 @@ export async function materializeTailoredCv({
     return { ok: false, error: `cv.md could not be read, so the title check did not run: ${err.message}` };
   }
 
-  const warnings = [];
-  const payload = {
-    ...envelope.payload,
-    experience: Array.isArray(envelope.payload.experience)
-      ? envelope.payload.experience.map(copyEntry)
-      : envelope.payload.experience,
-  };
+  const base = parseBaseCv(cvMd, await loadCore(coreRoot, "lib/cv-markdown.mjs"));
+  const { payload, rows: ranking, warnings } = applyRanking(envelope.payload, base);
   // The sheet is envelope.format. The body width is payload.page_format.
   // One value here, or a letter body can be printed on an A4 sheet.
   if (PAGE_FORMATS.has(envelope.format)) payload.page_format = envelope.format;
@@ -284,15 +281,10 @@ export async function materializeTailoredCv({
     fs.rmSync(scratch.json, { force: true });
     fs.rmSync(scratch.atsJson, { force: true });
     keepScratch = Boolean(atsVariant);
-    return { ok: true, html, warnings, ats: atsVariant, scratchDir: keepScratch ? scratch.dir : undefined };
+    return { ok: true, html, warnings, ranking, ats: atsVariant, scratchDir: keepScratch ? scratch.dir : undefined };
   } finally {
     if (!keepScratch) fs.rmSync(scratch.dir, { recursive: true, force: true });
   }
-}
-
-function copyEntry(entry) {
-  if (!entry || typeof entry !== "object") return entry;
-  return Array.isArray(entry.bullets) ? { ...entry, bullets: [...entry.bullets] } : { ...entry };
 }
 
 // stripMarkup first, as the verifier does for drift.line: an entity, tag or

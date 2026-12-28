@@ -327,3 +327,10 @@ test("portal tips name the boards and tell iCIMS to create an account first", ()
   const icims = PORTAL_TIPS.find((tip) => tip.portal === "iCIMS");
   assert.match(icims.tip, /Create an account first/);
 });
+
+test("work history, education and answers copy without bold markers", () => {
+  const cv = "## Experience\n\n### Acme\n- Cut latency by **28%** in **5 weeks**\n\n## Education\n\n**MSc**, Example University\n";
+  const fields = pasteCopyFields(null, cv);
+  assert.match(fields.work[0].text, /Cut latency by 28% in 5 weeks/);
+  assert.doesNotMatch(JSON.stringify(fields), /\*\*/);
+});

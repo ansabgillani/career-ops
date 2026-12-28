@@ -355,13 +355,18 @@ function htmlPasteFields(html) {
   return { hasWork, hasEducation, work, education };
 }
 
+/** Bold markers mean nothing in a form field. */
+function withoutBold(text) {
+  return String(text ?? "").replace(/\*\*/g, "");
+}
+
 export function pasteCopyFields(tailoredHtml, masterText) {
   const master = masterText == null ? null : cvCopyFields(masterText);
   const tailored = tailoredHtml == null ? null : htmlPasteFields(tailoredHtml);
   const workFrom = tailored?.hasWork ? "tailored" : master ? "cv" : "none";
   const educationFrom = tailored?.hasEducation ? "tailored" : master ? "cv" : "none";
-  const work = workFrom === "tailored" ? tailored.work : (master?.work ?? []);
-  const education = educationFrom === "tailored" ? tailored.education : (master?.education ?? "");
+  const work = (workFrom === "tailored" ? tailored.work : (master?.work ?? [])).map((block) => ({ label: withoutBold(block.label), text: withoutBold(block.text) }));
+  const education = withoutBold(educationFrom === "tailored" ? tailored.education : master?.education);
   return {
     work,
     education,
@@ -422,7 +427,7 @@ export function tailoredResumeText(indexText, pdfRelative, root, readFile) {
 }
 
 function pushItem(items, label, text) {
-  const value = String(text ?? "").trim();
+  const value = withoutBold(text).trim();
   if (!value) return;
   items.push({ label: String(label || "Answer").trim() || "Answer", text: value });
 }

@@ -8,6 +8,7 @@ import { parseReport } from "@/lib/format";
 import { pipelineQuery } from "@/lib/pipeline-navigation.mjs";
 import { applyPostingUrl } from "@/lib/posting-url.mjs";
 import { answerCopyItems, indexedPdf, pasteCopyFields, PORTAL_TIPS, reportNumberFor, tailoredResumeText } from "@/lib/apply-checklist.mjs";
+import { shortNamedCv, uploadNameForCv } from "@/lib/apply/cv";
 import { unsupportedAtsMessage, unsupportedInAppAts } from "@/lib/apply/unsupported-ats.mjs";
 import { readCvDiskState } from "@/lib/read-cv-disk";
 import { ApplyChecklist } from "@/components/apply-checklist";
@@ -64,15 +65,21 @@ export default async function ApplyPage({
   }
   const resumeHit = reportNum == null ? null : indexedPdf(indexText, reportNum, "cv", root, (abs) => fileUnderOutput(root, abs));
   const coverHit = reportNum == null ? null : indexedPdf(indexText, reportNum, "cover", root, (abs) => fileUnderOutput(root, abs));
+  // Absolute, so it can be pasted into a job site's attach window.
+  const shortPath = (rel: string, kind: "cv" | "cover") =>
+    shortNamedCv(path.resolve(root, rel), uploadNameForCv({ report: String(reportNum), kind })).split(path.sep).join("/");
   const resume = resumeHit
-    ? { relativePath: resumeHit.relativePath, downloadHref: `/api/cv-pdf?n=${reportNum}` }
+    ? {
+        filePath: shortPath(resumeHit.relativePath, "cv"),
+        downloadHref: `/api/cv-pdf?n=${reportNum}`,
+      }
     : null;
   const fields = pasteCopyFields(
     resumeHit ? tailoredResumeText(indexText, resumeHit.relativePath, root, (abs: string) => fs.readFileSync(abs, "utf8")) : null,
     cvText,
   );
   const cover = coverHit
-    ? { relativePath: coverHit.relativePath, downloadHref: `/api/cv-pdf?n=${reportNum}&kind=cover` }
+    ? { filePath: shortPath(coverHit.relativePath, "cover"), downloadHref: `/api/cv-pdf?n=${reportNum}&kind=cover` }
     : null;
 
   const suffix = query ? `?${query}` : "";

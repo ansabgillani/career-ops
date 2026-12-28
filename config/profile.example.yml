@@ -287,6 +287,8 @@ cv:
   # and the tracker row's role. The canonical PDF and data/pdf-index.tsv are
   # untouched. Same as passing --upload-copy to generate-pdf.mjs.
   # upload_copy: true
+  # A shorter name for that file and for downloads, instead of full_name:
+  # file_name: "Jane Smith"
 
   # Sections that the AI must never remove, shorten, or paraphrase during CV generation or tailoring.
   # (Enforced programmatically in HTML/PDF pipeline via build-cv-html and generate-pdf; LaTeX pipeline is not covered yet.)
