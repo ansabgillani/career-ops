@@ -9,6 +9,7 @@ import { careerOpsRoot, rootScript, findReportFile, readMemory } from "@/lib/car
 import { resolveCodeRoot } from "@/lib/core/code-root.mjs";
 import { readJsonObject } from "@/lib/json-body";
 import { buildAnswerPrompt } from "@/lib/apply/answer-prompt.mjs";
+import { ANSWERS_RULE, houseRule } from "@/lib/house-rule.mjs";
 import { runPlanner, type PlannerField } from "@/lib/apply/planner";
 import { toAnswers } from "@/lib/apply/planner-answers.mjs";
 import { buildSaveFromCurrent, buildSavePayload, mayReplaceSection } from "@/lib/apply/answers-snapshot.mjs";
@@ -254,7 +255,7 @@ export async function POST(req: Request) {
     cliId,
     spec: resolved.spec,
     binPath: resolved.binPath,
-    prompt: buildAnswerPrompt({ title, fields, memory: readMemory().trim() }),
+    prompt: buildAnswerPrompt({ title, fields, memory: readMemory().trim(), answerRule: houseRule(careerOpsRoot(), ANSWERS_RULE) }),
     fieldCount: fields.length,
     cwd: careerOpsRoot(),
     t0,
