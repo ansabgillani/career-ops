@@ -1324,7 +1324,9 @@ export function PipelineView({
                     aria-sort={sort.key === k ? (sort.dir === 1 ? "ascending" : "descending") : "none"}
                     className={cn(
                       "whitespace-nowrap px-4 py-2.5 font-medium",
-                      (k === "date" || k === "applied" || k === "posted" || k === "reposted") && "hidden lg:table-cell",
+                      (k === "date" || k === "applied") && "hidden lg:table-cell",
+                      // Local: below this width these two squeeze the company name to three letters.
+                      (k === "posted" || k === "reposted") && "hidden min-[1700px]:table-cell",
                     )}
                   >
                     <button
@@ -1542,8 +1544,8 @@ const TrackerRow = memo(function TrackerRow({
       </td>
       <td className="hidden whitespace-nowrap px-4 py-3 text-faint tabular-nums lg:table-cell">{r.date}</td>
       <td className="hidden whitespace-nowrap px-4 py-3 text-faint tabular-nums lg:table-cell">{r.appliedDate || "—"}</td>
-      <td className="hidden whitespace-nowrap px-4 py-3 text-faint tabular-nums lg:table-cell">{r.postedAt || "—"}</td>
-      <td className="hidden whitespace-nowrap px-4 py-3 text-faint tabular-nums lg:table-cell">{r.repostedAt || "—"}</td>
+      <td className="hidden whitespace-nowrap px-4 py-3 text-faint tabular-nums min-[1700px]:table-cell">{r.postedAt || "—"}</td>
+      <td className="hidden whitespace-nowrap px-4 py-3 text-faint tabular-nums min-[1700px]:table-cell">{r.repostedAt || "—"}</td>
       {commute !== undefined && (
         <td data-commute className="whitespace-nowrap px-4 py-3 text-muted tabular-nums">{commuteLabel(commute)}</td>
       )}

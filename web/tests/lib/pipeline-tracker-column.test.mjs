@@ -29,7 +29,10 @@ test("the visible tracker identifier uses the canonical tracker route", () => {
 });
 
 test("the lower-priority Date header and cells hide below the large breakpoint", () => {
-  assert.match(source, /\(k === "date" \|\| k === "applied" \|\| k === "posted" \|\| k === "reposted"\) && "hidden lg:table-cell"/);
+  assert.match(source, /\(k === "date" \|\| k === "applied"\) && "hidden lg:table-cell"/);
+  assert.match(source, /\(k === "posted" \|\| k === "reposted"\) && "hidden min-\[1700px\]:table-cell"/);
+  assert.match(source, /tabular-nums min-\[1700px\]:table-cell">\{r\.postedAt \|\| "—"\}<\/td>/);
+  assert.match(source, /tabular-nums min-\[1700px\]:table-cell">\{r\.repostedAt \|\| "—"\}<\/td>/);
   assert.match(source, /<td className="hidden whitespace-nowrap px-4 py-3 text-faint tabular-nums lg:table-cell">\{r\.date\}<\/td>/);
 });
 

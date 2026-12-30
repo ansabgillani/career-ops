@@ -37,3 +37,8 @@ test('the keyword check reads the same list', () => {
   assert.equal(keywordCount('retrieval-augmented generation', 'Built a RAG platform'), 1);
   assert.equal(keywordCount('RAG', 'storage and dragging'), 0);
 });
+
+test('one Google Cloud product does not count as GCP, the full platform name does', () => {
+  assert.equal(keywordCount('GCP', 'Google Cloud Vision OCR'), 0);
+  assert.ok(keywordCount('GCP', 'Google Cloud Platform') > 0);
+});

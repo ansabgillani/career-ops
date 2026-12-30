@@ -111,7 +111,10 @@ export function variantForms(term) {
 // 'fine-tuning': its "fine tuning" spelling is ordinary funnel/ops prose, and
 // skill-extract only recognizes the skill in context (FINE_TUNING_PATTERN), so
 // it never expands unconditionally.
-const AMBIGUOUS_LOWER_CANONICAL = new Set(['go', 'excel', 'fine-tuning']);
+const AMBIGUOUS_LOWER_CANONICAL = new Set(['go', 'excel', 'fine-tuning',
+  // Local: "Google Cloud Vision OCR" is one product, not GCP. The spelled-out
+  // "Google Cloud Platform" still matches through lib/term-equivalents.mjs.
+  'gcp']);
 // Skills whose bare display name is an everyday word ("programmatic access to
 // the API"): their media aliases stay equivalent to each other, but the bare
 // name itself is not added as a search term.
