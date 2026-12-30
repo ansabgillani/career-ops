@@ -1,4 +1,5 @@
 // ~/Desktop/Apply Now has one folder per company. HOME points at a temp folder here.
+import { listTree } from "../../../lib/walk-tree.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -39,7 +40,7 @@ function workspace(t) {
   fs.writeFileSync(out("cv-jane-doe-013-zeta.pdf"), "zeta cv");
   fs.writeFileSync(out("cv-jane-doe-014-acme.pdf"), "second acme cv");
   const dir = path.join(root, "Desktop", "Apply Now");
-  return { out, at: (name) => path.join(dir, name), list: () => fs.readdirSync(dir, { recursive: true }).filter((f) => f.endsWith(".pdf")).map((f) => f.split(path.sep).join("/")).sort() };
+  return { out, at: (name) => path.join(dir, name), list: () => listTree(dir, { match: /\.pdf$/ }).map((f) => path.relative(dir, f).split(path.sep).join("/")).sort() };
 }
 
 const ACME = ["Acme/Jane-Doe-Data-Engineer-CV.pdf", "Acme/Jane-Doe-Data-Engineer-Cover-Letter.pdf"];

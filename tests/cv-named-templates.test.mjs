@@ -111,7 +111,7 @@ for (const { name, displayName } of NAMED) {
   if (stripEmptySections(html, {
     summary: 's', competencies: ['x'], experience: [{ company: 'e' }], projects: [{ name: 'p' }],
     education: [{ degree: 'd' }], certifications: [{ title: 'c' }],
-    awards: [{ title: 'a' }], skills: [{ category: 's', items: 'x' }],
+    awards: [{ title: 'a' }], skills: [{ category: 's', items: 'x' }], languages: [{ name: 'l' }],
   }, 'html') === html) pass(`${name}: a fully populated payload strips nothing`);
   else fail(`${name}: strip removed content from a populated payload`);
 

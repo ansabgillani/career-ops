@@ -56,6 +56,9 @@ test("desktop: the job description and report sit beside the editor, switching k
   // A marker in the preview document: it is lost if a switch reloads or remounts the iframe.
   await page.evaluate(() => { document.querySelector('iframe[title="Tailored CV preview"]').contentWindow.__studioMarker = 1; });
 
+  // Let the ATS scan that runs once on open finish (this fixture has no PDF).
+  await page.getByRole("region", { name: "ATS scan" }).filter({ hasText: "There is no PDF of this CV yet" }).waitFor();
+
   // From here, changing the reference must not fetch, save or re-render the
   // Studio route. Production builds also prefetch the sidebar's links at idle;
   // those are other pages, so only the API and this route are counted.

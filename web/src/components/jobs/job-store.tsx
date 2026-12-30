@@ -213,12 +213,12 @@ export function JobsProvider({ children }: { children: React.ReactNode }) {
           let doneCostUsd: number | null = null;
           let doneReportN: number | null = null;
           let finished = false;
-          const finish = (status: "done" | "error" | "gated", lastLabel?: string, gate?: JobGate) => {
+          const finish = (status: "done" | "error" | "gated", lastLabel?: string, gate?: JobGate, quiet = false) => {
             // The page is going away: the worker keeps running on the server and
             // the next page re-attaches, so do not record this as a failure.
             if (finished || pageLeaving) return;
             finished = true;
-            feedback.current?.push({ ...job, status });
+            if (!quiet) feedback.current?.push({ ...job, status });
             const result = status === "done" ? parseVerdict(verdictLine || text) : undefined;
             const cost = status !== "error" && doneTokens > 0 ? { tokens: doneTokens, usd: doneCostUsd ?? undefined } : undefined;
             patch(id, (j) => ({
@@ -284,7 +284,8 @@ export function JobsProvider({ children }: { children: React.ReactNode }) {
                 completion = { status: "error", message: "Connection error" };
               }
               if (res && attachNow && res.status === 404) {
-                finish("error", "Interrupted: the local server restarted before this worker finished. Run it again.");
+                // A run found dead while restoring the page is history, not news: no announcement.
+                finish("error", "Interrupted: the local server restarted before this worker finished. Run it again.", undefined, attach && tries === 0);
                 return;
               }
               if (res && (!res.ok || !res.body)) {

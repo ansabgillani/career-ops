@@ -64,6 +64,7 @@ const FULL = {
   awards: [{ title: 'A' }],
   interests: ['Chess'],
   skills: [{ category: 'S', items: 'x' }],
+  languages: [{ name: 'L' }],
 };
 
 function check(label, actual, expected) {
@@ -370,8 +371,10 @@ for (const { file, format, after, hasCertifications, hasCompetencies, hasInteres
   // so the two can never drift into a weaker substring of each other.
   const noSentinel = template.replace(after, '');
   check(`${name}: fixture actually dropped the sentinel`, noSentinel.includes(after), false);
-  const strippedNoSentinel = stripEmptySections(noSentinel, { ...FULL, skills: [] }, format);
-  check(`${name}: no sentinel + empty skills leaves the template untouched (fail-safe)`,
+  // The section right before the sentinel is the one that could swallow the tail.
+  const last = template.includes('<!-- LANGUAGES -->') ? 'languages' : 'skills';
+  const strippedNoSentinel = stripEmptySections(noSentinel, { ...FULL, [last]: [] }, format);
+  check(`${name}: no sentinel + empty ${last} leaves the template untouched (fail-safe)`,
     strippedNoSentinel === noSentinel, true);
   check(`${name}: no sentinel + empty skills keeps the closing document skeleton`,
     strippedNoSentinel.trimEnd().endsWith(closingSkeleton), true);

@@ -59,7 +59,7 @@ export async function POST(req: Request, { params }: RouteContext) {
     const parsed = parseEdits(body.edits, load.doc.sourceHash);
     if (!parsed || parsed.stale) return NextResponse.json({ error: "stale" }, { status: 409 });
     const result = await scanStudio(load, parsed.edits);
-    return result ? NextResponse.json(result) : NextResponse.json({ error: "no-pdf" }, { status: 404 });
+    return NextResponse.json(result ?? { noPdf: true });
   }
   if (body.op === "restore-full-pdf") {
     const load = await loadStudio(n);

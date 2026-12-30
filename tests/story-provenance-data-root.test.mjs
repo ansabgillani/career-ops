@@ -37,7 +37,7 @@ function fixture(t) {
   mkdirSync(join(f.code.root, 'lib'));
   for (const file of [
     'story-provenance-check.mjs', 'path-resolver.mjs', 'lib/cli-flags.mjs', 'lib/is-main-module.mjs', 'lib/story-bank.mjs',
-    'verify-cv-facts.mjs', 'lib/cv-markdown.mjs', 'lib/cv-section-aliases.mjs', 'cv-lexicons.mjs',
+    'verify-cv-facts.mjs', 'lib/cv-markdown.mjs', 'lib/cv-section-aliases.mjs', 'lib/term-equivalents.mjs', 'cv-lexicons.mjs',
   ]) {
     copyFileSync(join(ROOT, file), join(f.code.root, file));
   }

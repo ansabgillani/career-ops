@@ -8,7 +8,8 @@ import { companySlug } from "@/lib/company-slug.mjs";
 import { inlineDisposition } from "@/lib/content-disposition.mjs";
 import os from "node:os";
 import { spawn } from "node:child_process";
-import * as yaml from "js-yaml";
+import { loadYaml } from "@/lib/core/yaml-document.mjs";
+import { getProfilePath } from "@/lib/core/profile-path.mjs";
 import { NextResponse } from "next/server";
 import { readJsonObject } from "@/lib/json-body";
 import { careerOpsRoot, findApplication, readReport } from "@/lib/career-ops";
@@ -90,7 +91,7 @@ export async function POST(req: Request) {
   const root = careerOpsRoot();
   let profile: unknown = null;
   try {
-    profile = yaml.load(fs.readFileSync(path.join(root, "config", "profile.yml"), "utf8"));
+    profile = loadYaml(fs.readFileSync(getProfilePath(root), "utf8"));
   } catch {
     return NextResponse.json({ error: "config/profile.yml could not be read, so the letter has no name or contact line." }, { status: 500 });
   }

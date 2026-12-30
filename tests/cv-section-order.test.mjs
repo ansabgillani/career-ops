@@ -35,6 +35,7 @@ const RENDERED_TITLES = {
   SECTION_AWARDS: 'Awards & Honors',
   SECTION_INTERESTS: 'Interests',
   SECTION_SKILLS: 'Skills',
+  SECTION_LANGUAGES: 'Languages',
 };
 
 // A compact stand-in for a rendered CV: marker comments, nested markup inside a
@@ -659,8 +660,8 @@ try {
   const shippedOrder = renderedTitles(rendered);
   const allKeys = ['summary', 'competencies', 'experience', 'projects', 'education', 'certifications', 'awards', 'interests', 'skills'];
   const reversed = renderedTitles(reorderCvSections(rendered, [...allKeys].reverse()));
-  if (shippedOrder.length === 9 && JSON.stringify(reversed) === JSON.stringify([...shippedOrder].reverse())) {
-    pass('every one of the shipped template\'s nine sections is movable (full reversal)');
+  if (shippedOrder.length === 10 && JSON.stringify(reversed) === JSON.stringify([...shippedOrder.slice(0, -1).reverse(), 'Languages'])) {
+    pass('nine of the shipped template\'s sections are movable (full reversal); spoken Languages stays last');
   } else {
     fail(`shipped template reversal: before=${JSON.stringify(shippedOrder)} after=${JSON.stringify(reversed)}`);
   }

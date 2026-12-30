@@ -21,6 +21,7 @@ import { PIPELINE_PATH, PORTALS_PATH, SCAN_HISTORY_PATH, extractPipelineCompanyR
 import { withPipelineLock } from './pipeline-lock.mjs';
 import { dedupeAgainstPortals, renderPortalEntry, insertIntoTrackedCompanies, splicedCorrectly } from './discover-ats.mjs';
 import { loadYaml } from './lib/yaml-document.mjs';
+import { localToday } from './lib/local-today.mjs';
 
 const write = process.argv.includes('--write');
 const read = (p) => { try { return readFileSync(p, 'utf8'); } catch { return ''; } };
@@ -60,7 +61,7 @@ console.log(`\n${[...edits.values()].filter((e) => e.kind === 'redirect').length
 for (const b of fresh) console.log(`  + ${b.name} — ${b.careers_url}`);
 if (!write) { console.log('\nPreview only. Re-run with --write to apply.'); process.exit(0); }
 
-const today = new Date().toLocaleDateString('sv-SE');
+const today = localToday();
 let dropped = 0, redirected = 0;
 await withPipelineLock(PIPELINE_PATH, async () => {
   const text = read(PIPELINE_PATH);
@@ -80,7 +81,7 @@ await withPipelineLock(PIPELINE_PATH, async () => {
 });
 // Record the employer URLs as seen, so a scan of that board does not add them a second time.
 const seen = [...edits.values()].filter((e) => e.kind === 'redirect').map(({ r }) => ({ url: r.employerUrl, title: r.offer.title, company: r.company, source: 'employer-redirect' }));
-if (seen.length) await appendToScanHistory(seen, today);
+if (seen.length) await appendToScanHistory(seen, localToday());
 
 if (fresh.length) {
   const next = insertIntoTrackedCompanies(portalsText, fresh.map(renderPortalEntry));

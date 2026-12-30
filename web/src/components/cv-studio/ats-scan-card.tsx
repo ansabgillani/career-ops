@@ -21,12 +21,13 @@ export function AtsScanCard({ n, edits, saved, children }: { n: string; edits: S
     const timer = setTimeout(async () => {
       try {
         const r = await fetch(`/api/cv-studio/${encodeURIComponent(n)}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ op: "scan", edits }), signal: stop.signal });
-        if (r.ok) {
-          setScan((await r.json()) as AtsScan);
+        const result = r.ok ? ((await r.json()) as AtsScan | { noPdf: true }) : null;
+        if (result && !("noPdf" in result)) {
+          setScan(result);
           setError("");
         } else {
           setScan(null);
-          setError(r.status === 404 ? "There is no PDF of this CV yet. Save for apply to create it, and the scan runs." : "The scan could not read this CV. Reload the page to try again.");
+          setError(result ? "There is no PDF of this CV yet. Save for apply to create it, and the scan runs." : "The scan could not read this CV. Reload the page to try again.");
         }
       } catch {
         if (!stop.signal.aborted) setError("The scan did not run. Is the dashboard still running?");
