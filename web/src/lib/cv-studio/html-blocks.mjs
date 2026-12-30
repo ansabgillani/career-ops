@@ -186,6 +186,16 @@ export function arrange(children, order) {
   return [...picked, ...children.filter((c) => !order.includes(c.id))];
 }
 
+function isSkillRow(html, item) {
+  return /^<div\b[^>]*class="(?:[^"]*\s)?skill-item[\s"]/i.test(html.slice(item.start, item.start + 200));
+}
+
+/** A skills row the CV did not have, in the markup of its first row. */
+function newSkillRow(html, first, open, { row, text }) {
+  const category = /<span\b[^>]*class="skill-category"[^>]*>/.exec(html.slice(first.start, first.end))?.[0];
+  return `${open}${category ? `${category}${escapeHtml(row)}:</span> ` : `${escapeHtml(row)}: `}${escapeHtml(text)}</div>`;
+}
+
 function renderRange(cut, start, end, children, ordered, hidden, renderChild) {
   const slots = [...children].sort((a, b) => a.start - b.start);
   if (!slots.length) return cut(start, end);
@@ -204,14 +214,14 @@ function renderRange(cut, start, end, children, ordered, hidden, renderChild) {
  * A bullet that is not in the tailored HTML (one the tailor dropped and the
  * user added back). Its id takes part in `view.order` like a source bullet's.
  *
- * @typedef {{id: string, text: string}} AddedBullet
+ * @typedef {{id: string, text: string, row?: string}} AddedBullet `row` names a new skills row
  */
 
 /**
  * @param {BlockTree} tree
  * @param {BlockView} view
  * @param {{added?: Record<string, AddedBullet[]>, tags?: Record<string, AddedBullet[]>}} [extra] new bullets for an
- *   entry, by item id, and new competency tags, by section id; placed by `view.order`, after the source ones when
+ *   entry, by item id (keywords, for a skills row), and new competency tags or skills rows, by section id; placed by `view.order`, after the source ones when
  *   the order does not name them
  * @returns {string}
  */
@@ -237,7 +247,14 @@ export function renderBlocks(tree, view, extra = {}) {
     return cut(b.start, b.inner[0]) + escapeHtml(text) + cut(b.inner[1], b.end);
   };
   const renderItem = (item) => {
-    if (!item.bullets.length) return cut(item.start, item.end);
+    if (!item.bullets.length) {
+      const words = isSkillRow(html, item) ? (extra.added?.[item.id] ?? []).filter((a) => a.text.trim() && !view.hidden.has(a.id)) : [];
+      if (!words.length) return cut(item.start, item.end);
+      const close = item.end - "</div>".length;
+      const to = item.start + html.slice(item.start, close).trimEnd().length;
+      const sep = /•|&bull;/.test(html.slice(item.start, to)) ? " &bull; " : ", ";
+      return cut(item.start, to) + words.map((a) => sep + escapeHtml(a.text)).join("") + cut(to, item.end);
+    }
     const added = item.kind === "entry" ? (extra.added?.[item.id] ?? []).filter((a) => a.text.trim()) : [];
     if (!added.length) return renderRange(cut, item.start, item.end, item.bullets, arrange(item.bullets, view.order[item.id]), view.hidden, renderBullet);
     const li = html.slice(item.bullets[0].start, item.bullets[0].inner[0]);
@@ -247,13 +264,13 @@ export function renderBlocks(tree, view, extra = {}) {
     return renderRange(cut, item.start, item.end, item.bullets, arrange(all, view.order[item.id]), view.hidden, (c) => ("markup" in c ? c.markup : renderBullet(c)));
   };
   const renderSection = (s) => {
-    const tags = s.kind === "competencies" && s.items.length ? (extra.tags?.[s.id] ?? []).filter((t) => t.text.trim()) : [];
+    const tags = (s.kind === "competencies" || s.kind === "skills") && s.items.length ? (extra.tags?.[s.id] ?? []).filter((t) => t.text.trim()) : [];
     if (s.items.length && [...s.items, ...tags].every((i) => view.hidden.has(i.id))) return "";
     if (!tags.length) return renderRange(cut, s.start, s.end, s.items, arrange(s.items, view.order[s.id]), view.hidden, renderItem);
     // A new tag copies the first source tag's opening markup, as a new bullet copies the first <li>.
     const first = s.items[0];
     const open = html.slice(first.start, html.indexOf(">", first.start) + 1);
-    const fresh = tags.map((t) => ({ id: t.id, markup: `${open}${escapeHtml(t.text)}</span>` }));
+    const fresh = tags.map((t) => ({ id: t.id, markup: s.kind === "skills" ? newSkillRow(html, first, open, t) : `${open}${escapeHtml(t.text)}</span>` }));
     const all = [...s.items, ...fresh];
     return renderRange(cut, s.start, s.end, s.items, arrange(all, view.order[s.id]), view.hidden, (c) => ("markup" in c ? c.markup : renderItem(c)));
   };

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Search, ChevronsUpDown, X, Compass, ArrowRight, ExternalLink, Download, FileText } from "lucide-react";
 import type { Application, AwaitingAge, InboxJob } from "@/lib/career-ops";
+import type { AtsSummary } from "@/lib/ats-scan/server";
 import { Badge } from "@/components/ui/badge";
 import { CompanyLogo } from "@/components/company-logo";
 import { CANONICAL_STATES, scoreNum, scoreTone } from "@/lib/format";
@@ -65,6 +66,18 @@ export function PipelineView({
   inboxAges?: Record<string, AwaitingAge>;
 }) {
   const hasCv = useMemo(() => new Set(cvRows), [cvRows]);
+  const [atsScans, setAtsScans] = useState<Record<string, AtsSummary>>({});
+  useEffect(() => {
+    if (!cvRows.length) return;
+    let live = true;
+    fetch("/api/ats-scan")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { rows?: Record<string, AtsSummary> } | null) => live && d?.rows && setAtsScans(d.rows))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [cvRows]);
   const params = useSearchParams();
   const router = useRouter();
   const pathname = usePathname();
@@ -1033,6 +1046,7 @@ export function PipelineView({
                     selected={selected.has(key)}
                     isCursor={cursor === index}
                     hasCv={hasCv.has(r.n)}
+                    ats={atsScans[r.n]}
                     detailQuery={detailQuery}
                     heldSave={heldSaves.get(key)}
                     onToggle={toggleRow}
@@ -1086,12 +1100,28 @@ export function PipelineView({
   );
 }
 
+function AtsLabel({ n, ats }: { n: string; ats: AtsSummary }) {
+  const count = ats.problems.length || ats.missing.length;
+  const text = ats.problems.length ? `${count} ${count === 1 ? "problem" : "problems"}` : count ? `${count} missing` : "ATS clear";
+  return (
+    <a
+      href={`/pipeline/${encodeURIComponent(n)}/cv-studio`}
+      aria-label={`ATS scan: ${text}`}
+      title={["ATS scan", ...ats.problems, ats.missing.length ? `Missing keywords: ${ats.missing.join(", ")}` : ""].filter(Boolean).join("\n") + (count ? "" : ". Every field was read and every keyword is on the CV.")}
+      className={cn("block text-xs leading-4 hover:underline", ats.problems.length ? "text-red-700 dark:text-red-300" : count ? "text-amber-800 dark:text-amber-300" : "text-emerald-800 dark:text-emerald-300")}
+    >
+      {text}
+    </a>
+  );
+}
+
 const TrackerRow = memo(function TrackerRow({
   r,
   rowIndex,
   selected,
   isCursor,
   hasCv,
+  ats,
   detailQuery,
   heldSave,
   onToggle,
@@ -1105,6 +1135,7 @@ const TrackerRow = memo(function TrackerRow({
   selected: boolean;
   isCursor: boolean;
   hasCv: boolean;
+  ats?: AtsSummary;
   detailQuery: string;
   heldSave?: { phase: "pending"; status: string } | { phase: "failed"; error: string };
   onToggle: (key: string, shift: boolean) => void;
@@ -1183,7 +1214,7 @@ const TrackerRow = memo(function TrackerRow({
       </td>
       <td className="hidden whitespace-nowrap px-4 py-3 text-faint tabular-nums lg:table-cell">{r.date}</td>
       <td className="hidden whitespace-nowrap px-4 py-3 text-faint tabular-nums lg:table-cell">{r.appliedDate || "—"}</td>
-      <td className="whitespace-nowrap px-4 py-3">
+      <td className="whitespace-nowrap px-4 py-1.5">
         {hasCv ? (
           <a
             href={`/api/cv-pdf?application=${encodeURIComponent(r.n)}`}
@@ -1197,6 +1228,7 @@ const TrackerRow = memo(function TrackerRow({
         ) : (
           <span className="text-faint">—</span>
         )}
+        {hasCv && ats && <AtsLabel n={r.n} ats={ats} />}
       </td>
     </tr>
   );

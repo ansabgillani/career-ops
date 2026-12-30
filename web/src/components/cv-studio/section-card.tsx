@@ -5,8 +5,9 @@ import { ArrowDown, ArrowUp, Eye, EyeOff, Loader2, Pencil, Plus, Sparkles, Trian
 import { readSavedCliId } from "@/lib/saved-cli";
 import { cn } from "@/lib/cn";
 import { arrange } from "@/lib/cv-studio/html-blocks.mjs";
+import { isSpokenRow } from "@/lib/cv-studio/skill-rows.mjs";
 import { TAILOR_INSTRUCTION } from "@/lib/cv-studio/rewrite.mjs";
-import { bulletShown, extrasOf, restoredBullet, wordDiff, type Rank, type StudioAction, type StudioBullet, type StudioEdits, type StudioItem, type StudioSection } from "@/lib/cv-studio/studio.mjs";
+import { bulletShown, extrasOf, newRowsOf, placeKeyword, restoredBullet, skillRowsOf, wordDiff, type Rank, type StudioAction, type StudioBullet, type StudioDoc, type StudioEdits, type StudioItem, type StudioSection } from "@/lib/cv-studio/studio.mjs";
 
 type Dispatch = (a: StudioAction) => void;
 /** A bullet the tailor dropped and the user added back; `index` points into the item's `restorable`. */
@@ -61,7 +62,7 @@ function AddForm({ label, placeholder, multiline, onAdd }: { label: string; plac
 
 // Below this overlap a word diff is mostly red and green; the original reads better as its own line.
 const REWRITE_FLOOR = 0.45;
-type Common = { n: string; edits: StudioEdits; hidden: Set<string>; dispatch: Dispatch; missing: string[] };
+type Common = { n: string; doc: StudioDoc; edits: StudioEdits; hidden: Set<string>; dispatch: Dispatch; missing: string[] };
 
 /** POST to the Studio's AI route; the error message the route gives, or a generic one. */
 async function askAi<T>(n: string, body: object): Promise<{ ok: true; data: T } | { ok: false; error: string }> {
@@ -142,10 +143,17 @@ export function SectionCard({ section, siblings, first, last, ...common }: Commo
             </span>
           ))}
         </div>
-        <AddForm label="Add keyword" placeholder="e.g. CI/CD" onAdd={async (text) => dispatch({ type: "add", parent: section.id, text, keywords: await keywordsFor(common.n, text) })} />
+        {placeKeyword(common.doc, edits, "") ? (
+          <button type="button" onClick={() => dispatch({ type: "merge-tags", section: section.id })} className="mt-2 rounded-full bg-brand px-3 py-1 text-xs font-medium text-brand-foreground hover:opacity-90">
+            Merge into Skills
+          </button>
+        ) : (
+          <AddForm label="Add keyword" placeholder="e.g. CI/CD" onAdd={async (text) => dispatch({ type: "add", parent: section.id, text, keywords: await keywordsFor(common.n, text) })} />
+        )}
         </>
       )}
-      {!isHidden && section.kind !== "competencies" && (
+      {!isHidden && section.kind === "skills" && <SkillsBody section={section} items={items} {...common} />}
+      {!isHidden && section.kind !== "competencies" && section.kind !== "skills" && (
         <div className="mt-1 divide-y divide-border/60">
           {items.map((item, k) => (
             <ItemBlock key={item.id} item={item} section={section} siblings={items.map((i) => i.id)} first={k === 0} last={k === items.length - 1} {...common} />
@@ -153,6 +161,71 @@ export function SectionCard({ section, siblings, first, last, ...common }: Commo
         </div>
       )}
     </section>
+  );
+}
+
+/** The skills rows with their entries. An added keyword sits in the row it was sorted into and can be moved to another. */
+function SkillsBody({ section, items, n, doc, edits, hidden, dispatch }: Common & { section: StudioSection; items: StudioItem[] }) {
+  const rows = skillRowsOf(doc, edits).filter((r) => !isSpokenRow(r));
+  const spoken = section.items.every((i) => isSpokenRow({ id: i.id, label: i.label, items: i.skills ?? [] }));
+  const siblings = items.map((i) => i.id);
+  const chips = (parent: string, extras: ReturnType<typeof extrasOf>, row?: string) => extras.map((e) => (
+    <span key={e.id} className="inline-flex items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/10 py-0.5 pl-2.5 pr-1 text-xs text-foreground">
+      {e.text}
+      {!spoken && rows.length > 1 && (
+        <select
+          aria-label={`Row for ${e.text}`}
+          title="Move to another row"
+          value={`${parent}|${row ?? ""}`}
+          onChange={(ev) => {
+            const to = rows.find((r) => `${r.id}|${r.row ?? ""}` === ev.target.value);
+            if (to) dispatch({ type: "refile", parent, index: e.index, to: { parent: to.id, row: to.row } });
+          }}
+          className="max-w-28 rounded bg-transparent text-[11px] text-muted focus:outline-none focus-visible:ring-1 focus-visible:ring-brand"
+        >
+          {rows.map((r) => <option key={`${r.id}|${r.row ?? ""}`} value={`${r.id}|${r.row ?? ""}`}>{r.label || "Skills"}</option>)}
+        </select>
+      )}
+      <button type="button" aria-label={`Remove ${e.text}`} onClick={() => dispatch({ type: "remove", parent, index: e.index })} className="rounded-full px-1 text-faint hover:text-foreground">×</button>
+    </span>
+  ));
+  return (
+    <div className="mt-1 divide-y divide-border/60">
+      {items.map((item, k) => {
+        const name = item.label || section.title;
+        const off = hidden.has(item.id);
+        return (
+          <div key={item.id} className={cn("py-2", off && "opacity-50")}>
+            <div className="flex items-start gap-1">
+              <p className="flex-1 text-sm text-foreground">
+                {item.label && <span className="font-medium">{item.label}: </span>}
+                {(item.skills ?? []).join(", ")}
+              </p>
+              {items.length > 1 && <MoveButtons parent={section.id} id={item.id} siblings={siblings} first={k === 0} last={k === items.length - 1} dispatch={dispatch} label={name} />}
+              <HideButton id={item.id} hidden={off} dispatch={dispatch} label={name} />
+            </div>
+            {!off && <div className="mt-1 flex flex-wrap gap-1.5 empty:hidden">{chips(item.id, extrasOf(edits, item.id))}</div>}
+          </div>
+        );
+      })}
+      {newRowsOf(edits, section.id).map((r) => (
+        <div key={r.row} className="py-2">
+          <p className="text-sm font-medium text-foreground">{r.row} <span className="text-xs font-normal text-faint">new row</span></p>
+          <div className="mt-1 flex flex-wrap gap-1.5">{chips(section.id, r.extras, r.row)}</div>
+        </div>
+      ))}
+      {!spoken && (
+        <AddForm
+          label="Add keyword"
+          placeholder="e.g. CI/CD. It is sorted into the row it fits."
+          onAdd={async (text) => {
+            const keywords = await keywordsFor(n, text);
+            const spot = placeKeyword(doc, edits, text);
+            if (spot) dispatch({ type: "add", ...spot, text, keywords });
+          }}
+        />
+      )}
+    </div>
   );
 }
 
@@ -205,7 +278,7 @@ function ItemBlock({ item, section, siblings, first, last, ...common }: Common &
               </li>
             ),
           )}
-          {item.kind === "entry" && (
+          {item.kind === "entry" && item.bullets.length > 0 && (
             <li>
               <AddForm label="Add a bullet" placeholder="A responsibility or result from this role. Cmd/Ctrl+Enter adds it." multiline onAdd={async (text) => dispatch({ type: "add", parent: item.id, text, keywords: await keywordsFor(common.n, text) })} />
               <SuggestBullets n={common.n} itemId={item.id} missing={common.missing} dispatch={dispatch} />

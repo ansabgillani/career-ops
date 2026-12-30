@@ -20,18 +20,20 @@
  * @typedef {{score: number, need: string, why: string, skip?: string}} Rank how relevant the AI scored a cv.md bullet for this job
  * @typedef {{text: string, keywords: string[], rank?: Rank}} Restorable
  * @typedef {{id: string, kind: "entry"|"tag"|"text", label: string, ownKeywords: string[],
- *            bullets: StudioBullet[], restorable: Restorable[]}} StudioItem
+ *            bullets: StudioBullet[], restorable: Restorable[], skills?: string[]}} StudioItem `skills`: what a skills row lists
  * @typedef {{id: string, title: string, kind: string, items: StudioItem[]}} StudioSection
  * @typedef {{id: string, kind: string, context: string, text: string}} StudioTitle
  * @typedef {{sourceHash: string, keywords: string[], fixedKeywords: string[], sections: StudioSection[], titles?: StudioTitle[]}} StudioDoc
  *
  * @typedef {{kind: "tailored"}|{kind: "base"}|{kind: "custom", text: string, keywords: string[]}} BulletUse
  * @typedef {{length: "full"|"one-page", tone: "tailored"|"conservative"}} Preset
- * @typedef {{text: string, keywords: string[]}} Extra
+ * @typedef {{text: string, keywords: string[], row?: string}} Extra `row`: the new skills row this keyword opens or joins
  * @typedef {{v: 1, sourceHash: string, preset: Preset, use: Record<string, BulletUse>,
  *            hidden: string[], shown: string[], order: Record<string, string[]>, restored: Record<string, number[]>,
  *            extra: Record<string, Extra[]>, titles?: Record<string, string>}} StudioEdits
  */
+
+import { isSpokenRow, pickRow, rowsCover, splitRow } from "./skill-rows.mjs";
 
 export const DEFAULT_PRESET = Object.freeze({ length: "full", tone: "tailored" });
 const MATCH_FLOOR = 0.3;
@@ -121,12 +123,66 @@ export function buildStudioDoc({ tree, base, keywords, sourceHash, keywordsIn, i
         label: item.label,
         ownKeywords,
         bullets: item.bullets.map((b, k) => (pairs[k] === null ? bullet(b, null, 0) : { ...bullet(b, originals[pairs[k]], scores[k]), ...ranked(originals[pairs[k]]) })),
+        ...(s.kind === "skills" ? skillRow(item.label, itemText(item.id)) : {}),
         restorable: item.bullets.length ? unused.map((j) => ({ text: originals[j], keywords: keywordsIn(originals[j]), ...ranked(originals[j]) })) : [],
       };
     }),
   }));
   const titles = (tree.titles ?? []).map((t) => ({ id: t.id, kind: t.kind, context: t.context, text: t.text }));
   return { sourceHash, keywords, fixedKeywords: keywordsIn(fixedText), sections, titles };
+}
+
+/** A skills row's name and entries. A row with no name (spoken languages) is all entries. */
+function skillRow(label, text) {
+  const named = text.startsWith(`${label}:`);
+  return { label: named ? label : "", skills: splitRow(named ? text.slice(label.length + 1) : text) };
+}
+
+/**
+ * The skills rows a keyword can go to: the CV's own that are not hidden, with
+ * the keywords already added to them, and the new rows added keywords opened.
+ *
+ * @param {StudioDoc} doc
+ * @param {StudioEdits} edits
+ * @returns {import("./skill-rows.mjs").SkillRow[]}
+ */
+export function skillRowsOf(doc, edits) {
+  const hidden = hiddenSet(doc, edits);
+  const sections = doc.sections.filter((s) => s.kind === "skills" && !hidden.has(s.id));
+  return sections.flatMap((s) => [
+    ...s.items.filter((i) => !hidden.has(i.id)).map((i) => ({ id: i.id, label: i.label, items: [...(i.skills ?? []), ...extrasOf(edits, i.id).map((e) => e.text)] })),
+    ...newRowsOf(edits, s.id).map((r) => ({ id: s.id, label: r.row, items: r.extras.map((e) => e.text), row: r.row })),
+  ]);
+}
+
+/** The new rows one skills section gained, each with its keywords. @param {StudioEdits} edits @param {string} sectionId */
+export function newRowsOf(edits, sectionId) {
+  /** @type {Map<string, ReturnType<typeof extrasOf>>} */
+  const rows = new Map();
+  for (const e of extrasOf(edits, sectionId)) if (e.row) rows.set(e.row, [...(rows.get(e.row) ?? []), e]);
+  return [...rows].map(([row, extras]) => ({ row, extras }));
+}
+
+/**
+ * Where an added keyword goes: the skills row it fits, or a new one. Null when
+ * the CV shows no skills section.
+ *
+ * @param {StudioDoc} doc
+ * @param {StudioEdits} edits
+ * @param {string} keyword
+ * @returns {{parent: string, row?: string} | null}
+ */
+export function placeKeyword(doc, edits, keyword) {
+  const hidden = hiddenSet(doc, edits);
+  const sections = doc.sections.filter((s) => s.kind === "skills" && s.items.length && !hidden.has(s.id));
+  const home = sections.find((s) => !s.items.every((i) => isSpokenRow({ id: i.id, label: i.label, items: i.skills ?? [] }))) ?? sections[0];
+  if (!home) return null;
+  // Rows are addressed by position: a new row shares its section's id.
+  const rows = skillRowsOf(doc, edits);
+  const { id, row } = pickRow(keyword, rows.map((r, i) => ({ ...r, id: String(i) })));
+  if (id === null) return { parent: home.id, row: row ?? undefined };
+  const picked = rows[Number(id)];
+  return picked.row ? { parent: picked.id, row: picked.row } : { parent: picked.id };
 }
 
 /**
@@ -233,7 +289,7 @@ export function parseEdits(raw, sourceHash) {
       extra: Object.fromEntries(
         Object.entries(record(r.extra)).map(([k, v]) => [
           k,
-          (Array.isArray(v) ? v : []).map((e) => ({ text: typeof e?.text === "string" ? e.text : "", keywords: strings(e?.keywords) })),
+          (Array.isArray(v) ? v : []).map((e) => ({ text: typeof e?.text === "string" ? e.text : "", keywords: strings(e?.keywords), ...(typeof e?.row === "string" && e.row.trim() ? { row: e.row } : {}) })),
         ]),
       ),
     },
@@ -247,7 +303,9 @@ export function parseEdits(raw, sourceHash) {
  *   | {type: "move", parent: string, id: string, by: -1|1, siblings: string[]}
  *   | {type: "restore", item: string, index: number}
  *   | {type: "unrestore", item: string, index: number}
- *   | {type: "add", parent: string, text: string, keywords: string[]}
+ *   | {type: "add", parent: string, text: string, keywords: string[], row?: string}
+ *   | {type: "refile", parent: string, index: number, to: {parent: string, row?: string}}
+ *   | {type: "merge-tags", section: string}
  *   | {type: "remove", parent: string, index: number}
  *   | {type: "set", parent: string, index: number, text: string, keywords: string[]}
  *   | {type: "title", id: string, text: string}
@@ -316,7 +374,30 @@ export function studioReducer(edits, action, doc) {
       const text = action.text.trim();
       if (!text) return edits;
       const list = edits.extra?.[action.parent] ?? [];
-      return { ...edits, extra: { ...edits.extra, [action.parent]: [...list, { text, keywords: action.keywords }] } };
+      return { ...edits, extra: { ...edits.extra, [action.parent]: [...list, { text, keywords: action.keywords, ...(action.row ? { row: action.row } : {}) }] } };
+    }
+    case "refile": {
+      const moved = edits.extra?.[action.parent]?.[action.index];
+      if (!moved?.text.trim() || (action.parent === action.to.parent && (moved.row ?? "") === (action.to.row ?? ""))) return edits;
+      const out = studioReducer(edits, { type: "remove", parent: action.parent, index: action.index }, doc);
+      return studioReducer(out, { type: "add", parent: action.to.parent, row: action.to.row, text: moved.text, keywords: moved.keywords }, doc);
+    }
+    case "merge-tags": {
+      // One undo step: every competency goes to the skills row it fits, except
+      // what those rows already say, and the grid is hidden.
+      const section = doc.sections.find((s) => s.id === action.section && s.kind === "competencies");
+      const hidden = hiddenSet(doc, edits);
+      if (!section || hidden.has(section.id) || !placeKeyword(doc, edits, "")) return edits;
+      const tags = [...section.items.filter((i) => !hidden.has(i.id)).map((i) => ({ text: i.label, keywords: i.ownKeywords })), ...extrasOf(edits, section.id)];
+      let next = edits;
+      for (const { text, keywords } of tags) {
+        const rows = skillRowsOf(doc, next);
+        const said = rows.flatMap((r) => [r.label, ...r.items]).join(", ").toLowerCase();
+        if (rowsCover(rows, text) && keywords.every((k) => said.includes(k.toLowerCase()))) continue;
+        const spot = placeKeyword(doc, next, text);
+        if (spot) next = studioReducer(next, { type: "add", ...spot, text, keywords }, doc);
+      }
+      return { ...next, hidden: [...next.hidden.filter((id) => id !== section.id), section.id], shown: next.shown.filter((id) => id !== section.id) };
     }
     case "set": {
       const list = edits.extra?.[action.parent] ?? [];
@@ -412,6 +493,9 @@ export function resolveStudio(doc, edits) {
   const added = {};
   const tags = {};
   const found = new Set(doc.fixedKeywords);
+  // A headline or job title the user typed covers the keywords it spells out.
+  const typed = ` ${Object.values(edits.titles ?? {}).join(" | ").toLowerCase().replace(/[|,;()]/g, " ").replace(/\s+/g, " ")} `;
+  for (const k of doc.keywords) if (typed.includes(` ${k.toLowerCase()} `)) found.add(k);
   for (const s of doc.sections) {
     const visibleItems = s.items.filter((i) => !hidden.has(i.id));
     if (!hidden.has(s.id)) {
@@ -419,6 +503,11 @@ export function resolveStudio(doc, edits) {
         const own = extrasOf(edits, s.id);
         if (own.length) tags[s.id] = own.map(({ id, text }) => ({ id, text }));
         own.filter((e) => !hidden.has(e.id)).forEach((e) => e.keywords.forEach((k) => found.add(k)));
+      }
+      if (s.kind === "skills") {
+        const rows = newRowsOf(edits, s.id);
+        if (rows.length) tags[s.id] = rows.map((r) => ({ id: r.extras[0].id, row: r.row, text: r.extras.map((e) => e.text).join(", ") }));
+        rows.forEach((r) => r.extras.forEach((e) => e.keywords.forEach((k) => found.add(k))));
       }
       for (const item of visibleItems) {
         item.ownKeywords.forEach((k) => found.add(k));

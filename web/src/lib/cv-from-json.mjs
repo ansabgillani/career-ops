@@ -9,6 +9,7 @@ import { PAGE_FORMATS } from "./page-formats.mjs";
 import { flaggedClaims, dropFlagged, repairPrompt } from "./cv-fact-repair.mjs";
 import { extractJsonObject } from "./extract-json-object.mjs";
 import { applyRanking } from "./bullet-ranking.mjs";
+import { foldCompetencies } from "./cv-studio/skill-rows.mjs";
 import { parseBaseCv } from "./cv-studio/base-cv.mjs";
 
 async function loadCore(coreRoot, fileName) {
@@ -189,6 +190,7 @@ export async function materializeTailoredCv({
 
   const base = parseBaseCv(cvMd, await loadCore(coreRoot, "lib/cv-markdown.mjs"));
   const { payload, rows: ranking, warnings } = applyRanking(envelope.payload, base);
+  foldCompetencies(payload);
   // The sheet is envelope.format. The body width is payload.page_format.
   // One value here, or a letter body can be printed on an A4 sheet.
   if (PAGE_FORMATS.has(envelope.format)) payload.page_format = envelope.format;

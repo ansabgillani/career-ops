@@ -34,7 +34,8 @@ function ExtractKeywords({ n }: { n: string }) {
   );
 }
 
-export function CoverageMeter({ n, coverage, dropped, onAdd }: { n?: string; coverage: { present: string[]; missing: string[]; pct: number | null }; dropped: string[]; onAdd?: (keyword: string) => void }) {
+export function CoverageMeter({ n, coverage, dropped, onAdd, mustHave = [] }: { mustHave?: string[]; n?: string; coverage: { present: string[]; missing: string[]; pct: number | null }; dropped: string[]; onAdd?: (keyword: string) => string }) {
+  const [added, setAdded] = useState("");
   const total = coverage.present.length + coverage.missing.length;
   if (!total) {
     return (
@@ -44,6 +45,7 @@ export function CoverageMeter({ n, coverage, dropped, onAdd }: { n?: string; cov
       </div>
     );
   }
+  const missing = [...coverage.missing].sort((a, b) => Number(mustHave.includes(b)) - Number(mustHave.includes(a)));
   const band = coverageBand(coverage.pct);
   const bar = { high: "bg-emerald-500", mid: "bg-amber-500", low: "bg-red-400", unknown: "bg-muted" }[band];
   return (
@@ -62,6 +64,7 @@ export function CoverageMeter({ n, coverage, dropped, onAdd }: { n?: string; cov
           Your edits removed {dropped.join(", ")}, which the tailored CV covered.
         </p>
       )}
+      {added && <p className="mt-2 text-xs text-emerald-800 dark:text-emerald-300" role="status">{added}</p>}
       {coverage.missing.length > 0 && !onAdd && (
         <p className="mt-2 text-xs text-muted">
           Missing: {coverage.missing.join(", ")}. Add one only if it is true for you.
@@ -69,12 +72,13 @@ export function CoverageMeter({ n, coverage, dropped, onAdd }: { n?: string; cov
       )}
       {coverage.missing.length > 0 && onAdd && (
         <div className="mt-2">
-          <p className="text-xs text-muted">Missing. Click one to add it to Core Competencies, only if it is true for you, or work it into a bullet below.</p>
+          <p className="text-xs text-muted">Missing. Click one to add it to Skills, in the row it fits, only if it is true for you. Or work it into a bullet below.</p>
           <ul className="mt-1.5 flex flex-wrap gap-1.5">
-            {coverage.missing.map((k) => (
+            {missing.map((k) => (
               <li key={k}>
-                <button type="button" onClick={() => onAdd(k)} className="rounded-full border border-dashed border-border px-2.5 py-0.5 text-xs text-muted hover:border-brand/40 hover:text-brand-text">
+                <button type="button" onClick={() => setAdded(`${k} added to ${onAdd(k)}.`)} className="rounded-full border border-dashed border-border px-2.5 py-0.5 text-xs text-muted hover:border-brand/40 hover:text-brand-text">
                   + {k}
+                  {mustHave.includes(k) && <span className="ml-1 font-medium text-red-700 dark:text-red-300">must-have</span>}
                 </button>
               </li>
             ))}

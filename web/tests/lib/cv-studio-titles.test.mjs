@@ -33,3 +33,12 @@ test("a title edit survives reordering and hiding bullets", () => {
   assert.match(out, /job-role">Lead AI Engineer</);
   assert.doesNotMatch(out, /Built X/);
 });
+
+test("a typed title covers the job keyword it spells out, and only a whole one", async () => {
+  const { buildStudioDoc, emptyEdits, resolveStudio } = await import("../../src/lib/cv-studio/studio.mjs");
+  const tree = parseBlocks(HTML);
+  const doc = buildStudioDoc({ tree, base: { entries: [], summary: null }, keywords: ["Data Engineer", "Lead"], sourceHash: "x", keywordsIn: () => [], itemText: () => "", fixedText: "" });
+  const headline = tree.titles.find((t) => t.kind === "headline").id;
+  const { coverage } = resolveStudio(doc, { ...emptyEdits("x"), titles: { [headline]: "Leading Data Engineer | Python" } });
+  assert.deepEqual([coverage.present, coverage.missing], [["Data Engineer"], ["Lead"]]);
+});

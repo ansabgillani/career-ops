@@ -10,11 +10,12 @@ import { CvPdfFileActions } from "@/components/cv-pdf-file-actions";
 import { pipelineQuery } from "@/lib/pipeline-navigation.mjs";
 import { arrange, renderBlocks, type BlockTree } from "@/lib/cv-studio/html-blocks.mjs";
 import { TitlesCard } from "./titles-card";
-import { applyRecordedEdit, emptyEdits, isStudioUndoKey, resolveStudio, studioReducer, type StudioAction, type StudioDoc, type StudioEdits } from "@/lib/cv-studio/studio.mjs";
+import { applyRecordedEdit, emptyEdits, placeKeyword, isStudioUndoKey, resolveStudio, studioReducer, type StudioAction, type StudioDoc, type StudioEdits } from "@/lib/cv-studio/studio.mjs";
 import { editSaveStatus, inflightEdits, ownsStatus, postWroteEdits, shouldPutAfterPost, shouldSendEdits } from "@/lib/cv-studio/put-order.mjs";
 import { SectionCard } from "./section-card";
 import { CvPreview } from "./cv-preview";
 import { CoverageMeter } from "./coverage-meter";
+import { AtsScanCard } from "./ats-scan-card";
 
 type Loaded = { ok: true; reportNum: string; company: string; file: string; tree: BlockTree; doc: StudioDoc; edits: StudioEdits; stale: boolean; hasBase: boolean; pdfExport?: { ok: false; error: string } | null };
 type LoadState = { kind: "loading" } | { kind: "error"; reason: string } | { kind: "ready"; data: Loaded };
@@ -289,6 +290,14 @@ function Studio({ n, data, trim = false }: { n: string; data: Loaded; trim?: boo
   }, [recordEdit, send]);
 
   const competencies = doc.sections.find((s) => s.kind === "competencies" && s.items.length > 0);
+  /** Adds the keyword to the skills row it fits and returns that row's name. */
+  const addKeyword = (k: string) => {
+    const spot = placeKeyword(doc, latestEdits.current, k);
+    if (!spot && !competencies) return "";
+    recordEdit({ type: "add", ...(spot ?? { parent: competencies!.id }), text: k, keywords: [k] });
+    if (!spot) return competencies!.title;
+    return spot.row ?? (doc.sections.flatMap((s) => s.items).find((i) => i.id === spot.parent)?.label || "Skills");
+  };
   const changed = doc.sections.flatMap((s) => s.items.flatMap((i) => i.bullets)).filter((b) => b.change !== "same").length;
   const pdfHref = `/api/cv-pdf?n=${encodeURIComponent(data.reportNum)}`;
 
@@ -354,15 +363,20 @@ function Studio({ n, data, trim = false }: { n: string; data: Loaded; trim?: boo
 
       <div className="mt-5 grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,0.85fr)]">
         <div className="space-y-4">
-          <CoverageMeter
-            n={n}
-            coverage={resolved.coverage}
-            dropped={dropped}
-            onAdd={competencies ? (k) => recordEdit({ type: "add", parent: competencies.id, text: k, keywords: [k] }) : undefined}
-          />
+          <AtsScanCard n={n} edits={edits} saved={save.kind === "saved"}>
+            {(mustHave) => (
+              <CoverageMeter
+                n={n}
+                coverage={resolved.coverage}
+                dropped={dropped}
+                mustHave={mustHave}
+                onAdd={placeKeyword(doc, edits, "") || competencies ? addKeyword : undefined}
+              />
+            )}
+          </AtsScanCard>
           <TitlesCard doc={doc} edits={edits} dispatch={recordEdit} />
           {arrange(doc.sections, edits.order.root).map((s, k, all) => (
-            <SectionCard key={s.id} n={n} section={s} edits={edits} hidden={resolved.view.hidden} missing={resolved.coverage.missing} dispatch={recordEdit} siblings={all.map((x) => x.id)} first={k === 0} last={k === all.length - 1} />
+            <SectionCard key={s.id} n={n} doc={doc} section={s} edits={edits} hidden={resolved.view.hidden} missing={resolved.coverage.missing} dispatch={recordEdit} siblings={all.map((x) => x.id)} first={k === 0} last={k === all.length - 1} />
           ))}
         </div>
         <div className="lg:sticky lg:top-4 lg:self-start">
