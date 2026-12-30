@@ -4,6 +4,42 @@ import { Search, X } from "lucide-react";
 import { FRESHNESS_WINDOWS, PLACES, ROLE_TYPES, SENIORITY_LABEL, SENIORITY_ORDER, type Place, type RoleType, type Seniority } from "@/lib/inbox";
 import { CostBadge } from "@/components/cost/cost-badge";
 import { cn } from "@/lib/cn";
+import { useT } from "@/components/i18n-provider";
+import type { T } from "@/lib/i18n";
+
+function translateWindow(t: T, label: string): string {
+  switch (label) {
+    case "24h":
+      return t("24h");
+    case "3d":
+      return t("3d");
+    case "7d":
+      return t("7d");
+    case "14d":
+      return t("14d");
+    case "30d":
+      return t("30d");
+    default:
+      return label;
+  }
+}
+
+function translateSeniority(t: T, s: Seniority): string {
+  switch (s) {
+    case "lead":
+      return t("Lead");
+    case "staff":
+      return t("Staff");
+    case "senior":
+      return t("Senior");
+    case "mid":
+      return t("Mid");
+    case "junior":
+      return t("Junior");
+    case "intern":
+      return t("Intern");
+  }
+}
 
 // Local (2026-12-10): one filter object, persisted per browser. Chips show how
 // many inbox rows each would keep, and a chip with no rows is not offered.
@@ -49,6 +85,7 @@ export function FacetChips({
   resultCount: number;
   totalCount: number;
 }) {
+  const t = useT();
   const set = (patch: Partial<InboxFilters>) => setFilters({ ...f, ...patch });
   return (
     <div className="space-y-2.5">
@@ -83,7 +120,7 @@ export function FacetChips({
               onClick={() => set({ within: f.within === w.days ? null : w.days })}
               className={cn("rounded-md px-2.5 py-1 text-xs font-medium transition-colors max-sm:min-h-[44px]", f.within === w.days ? "bg-brand-soft text-brand-text" : "text-muted hover:text-foreground")}
             >
-              {w.label}
+              {translateWindow(t, w.label)}
             </button>
           ))}
         </div>

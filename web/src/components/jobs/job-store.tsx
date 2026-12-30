@@ -6,6 +6,8 @@ import { resolveCliId } from "@/lib/saved-cli";
 import { createWorkerFeedback } from "@/lib/worker-feedback.mjs";
 import { readJobStream } from "@/lib/job-stream.mjs";
 import { isPageOverflow } from "@/lib/pdf-button-state.mjs";
+import { recordWorkerStreamFailure } from "@/lib/report/logbuf";
+import { isClearableJob } from "@/lib/job-gate.mjs";
 import { createJobsPersister, restoreStoredJobs, saveJobsAfterOpen } from "@/lib/jobs-persist.mjs";
 import type { EVALUATION_GATE_REASONS } from "@/lib/evaluation-gate.mjs";
 import { createRunSlots, DEFAULT_MAX_PARALLEL_RUNS, MAX_PARALLEL_RUNS_KEY, parseMaxParallelRuns } from "@/lib/run-slots.mjs";
@@ -290,7 +292,7 @@ export function JobsProvider({ children }: { children: React.ReactNode }) {
                 finish("error", e.error || "Failed to start");
                 return;
               }
-              if (res?.body) completion = await readJobStream(res.body, onProgress);
+              if (res?.body) completion = await readJobStream(res.body, onProgress, recordWorkerStreamFailure);
               // The connection dropped but the worker lives on the server: re-attach.
               const lost = completion?.status === "error" && LOST_CONNECTION.test(completion.message);
               if (!lost || tries >= 5 || pageLeaving || removed.current.has(id)) break;
@@ -372,7 +374,7 @@ export function JobsProvider({ children }: { children: React.ReactNode }) {
     if (target?.status === "running" && target.serverRun) fetch(`/api/run?id=${encodeURIComponent(id)}`, { method: "DELETE" }).catch(() => {});
     setJobs((js) => js.filter((j) => j.id !== id));
   }, []);
-  const clearFinished = useCallback(() => setJobs((js) => js.filter((j) => j.status === "running")), []);
+  const clearFinished = useCallback(() => setJobs((js) => js.filter((j) => !isClearableJob(j))), []);
 
   // A new object only when the list or an action changes, not on every render
   // of this provider (the screen-reader announcement re-renders it too).

@@ -52,23 +52,31 @@ const listing = (id, over = {}) => ({
  * of other companies that sit in the cache without an edge, as on a page past
  * the last one.
  */
-function companyPage({ slug = 'acme', name = 'Acme', live = null, totalPageCount = 1, jobs = [], foreign = [], kinds = {}, preview = false } = {}) {
+function companyPage({ slug = 'acme', name = 'Acme', live = null, totalPageCount = 1, jobs = [], foreign = [], kinds = {}, preview = jobs, paged = true } = {}) {
+  const edge = (j) => ({ __typename: 'JobListingEdge', node: { __ref: `JobListing:${j.id}` } });
   const data = {
     ROOT_QUERY: { __typename: 'Query', [`startup(${JSON.stringify({ slug })})`]: { __ref: 'Startup:1' } },
     'Startup:1': {
       __typename: 'Startup', id: '1', slug, name,
       liveJobListingsCount: live ?? jobs.length,
-      'jobListingsConnection({"after":"MA==","filters":{"acceptedRemoteLocationIds":[],"jobSourceIds":[],"jobTypes":[],"locationIds":[],"roleIds":[]},"first":20})': {
+      // The preview the live page carries beside the paginated list: the
+      // company's first 10 jobs, on every page.
+      'jobListingsConnection({"first":10})': {
         __typename: 'JobListingConnection',
-        totalPageCount,
-        pageSize: 20,
-        edges: jobs.map((j) => ({ __typename: 'JobListingEdge', node: { __ref: `JobListing:${j.id}` } })),
+        totalCount: live ?? jobs.length,
+        edges: preview.slice(0, 10).map(edge),
       },
+      ...(paged ? {
+        'jobListingsConnection({"after":"MA==","filters":{"acceptedRemoteLocationIds":[],"jobSourceIds":[],"jobTypes":[],"locationIds":[],"roleIds":[]},"first":20})': {
+          __typename: 'JobListingConnection',
+          totalPageCount,
+          pageSize: 20,
+          edges: jobs.map(edge),
+        },
+      } : {}),
     },
     'Startup:2': { __typename: 'Startup', id: '2', slug: 'globex', name: 'Globex' },
   };
-  // The short preview connection Wellfound added beside the paginated one (2026-12).
-  if (preview) data['Startup:1']['jobListingsConnection({"first":10})'] = { __typename: 'JobListingConnection', totalCount: jobs.length, edges: jobs.slice(0, 1).map((j) => ({ __typename: 'JobListingEdge', node: { __ref: `JobListing:${j.id}` } })) };
   for (const j of [...jobs, ...foreign]) {
     data[`JobListing:${j.id}`] = j;
     data[`JobListingRemoteConfig:${j.id}`] = { __typename: 'JobListingRemoteConfig', id: String(j.id), kind: kinds[j.id] ?? null };
@@ -293,12 +301,15 @@ try {
       'a missing startup record or result set throws; a present, empty edges[] or startups[] is an empty list',
       `${missingStartup?.message} / ${missingBoard?.message} / ${empty.jobs.length} / ${emptyBoard.jobs.length}`);
   }
-
   {
-    const jobs = [1, 2, 3].map((id) => ({ __typename: 'JobListing', id: String(id), title: `Engineer ${id}`, slug: `engineer-${id}`, jobType: 'full-time', locationNames: ['Berlin'], remote: false }));
-    let parsed = null, err = null;
-    try { parsed = parseCompanyPage(companyPage({ jobs, preview: true }), 'acme', 'Acme'); } catch (e) { err = e; }
-    check(parsed?.rawCount === 3 && parsed?.totalPageCount === 1, 'a preview connection beside the paginated one: the paginated one is read', err?.message ?? JSON.stringify(parsed && { raw: parsed.rawCount, pages: parsed.totalPageCount }));
+    const jobs = Array.from({ length: 16 }, (_, i) => listing(5000 + i));
+    const both = parseCompanyPage(companyPage({ jobs }), 'acme', 'Acme');
+    let previewOnly = null;
+    try { parseCompanyPage(companyPage({ jobs, paged: false }), 'acme', 'Acme'); } catch (err) { previewOnly = err; }
+    check(both.jobs.length === 16 && both.rawCount === 16 && both.totalPageCount === 1
+      && /no single paginated jobListingsConnection/.test(previewOnly?.message),
+      'a company page reads the paginated connection, not the 10-job preview beside it; a preview alone throws',
+      `jobs=${both.jobs.length} raw=${both.rawCount} / ${previewOnly?.message}`);
   }
 
   // ── company branch ──

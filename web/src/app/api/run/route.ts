@@ -58,11 +58,15 @@ function watchResponse(id: string): Response {
   return stream ? new Response(stream, { headers: NDJSON_HEADERS }) : Response.json({ error: "unknown worker" }, { status: 404 });
 }
 
+// `input` may be a pasted job description (up to MAX_JD_CHARS characters, four
+// UTF-8 bytes at most each) with a cover brief beside it: more than the 1 MiB default.
+const MAX_BODY_BYTES = 4 * 1024 * 1024;
+
 // A run started with a jobId belongs to the server, not the request: the hub
 // reads it to the end, and the page (this one, or one opened after a reload)
 // only watches. A request without one keeps the old request-bound behaviour.
 export async function POST(req: Request) {
-  const body = await readJsonObject<RunBody>(req);
+  const body = await readJsonObject<RunBody>(req, { maxBytes: MAX_BODY_BYTES });
   if (!body) return new Response(JSON.stringify({ error: "bad json" }), { status: 400 });
   const jobId = isRunId(body.jobId) ? (body.jobId as string) : null;
   if (!jobId) return startRun(req, body, null);
@@ -180,6 +184,8 @@ async function startRun(req: Request, body: RunBody, jobId: string | null): Prom
         mode: fs.readFileSync(/* turbopackIgnore: true */ requiredPath, "utf8"),
         canonicalMode: fs.readFileSync(/* turbopackIgnore: true */ path.join(root, "modes/oferta.md"), "utf8"),
         shared: fs.readFileSync(/* turbopackIgnore: true */ path.join(root, "modes/_shared.md"), "utf8"),
+        // sharedFiles[0] is modes/_shared.md; the rest are the declared markets' layers.
+        marketShared: lang.sharedFiles.slice(1).map((rel) => fs.readFileSync(/* turbopackIgnore: true */ path.join(root, rel), "utf8")),
         batch: fs.readFileSync(/* turbopackIgnore: true */ path.join(root, "batch/batch-prompt.md"), "utf8"),
         sections: evaluation.sections,
       });
@@ -291,6 +297,7 @@ async function startRun(req: Request, body: RunBody, jobId: string | null): Prom
   // the prompt inside the same try so preparation failures release it too. It is
   // taken before the JD prefetch, so a row delete cannot land in that window.
   const writeToken = kind === "evaluate" || kind === "pdf" ? acquireTrackerWrite() : null;
+  const prefetchStartedAt = Date.now();
   let child;
   let instructionFile: ReturnType<typeof writeEvaluationInstructions> | undefined;
   let spill: ReturnType<typeof spillOversizedPrompt> | undefined;
@@ -466,7 +473,10 @@ async function startRun(req: Request, body: RunBody, jobId: string | null): Prom
       // routinely run past it — and the SIGTERM then surfaced as "didn't save a
       // report" (see the close handler), blaming the CLI for a limit we imposed
       // (#3124). 780s leaves ~20s under maxDuration for a graceful shutdown.
-      const killMs = killMsForKind(kind);
+      // The route's maxDuration clock started before the JD prefetch (server read
+      // plus browser read can take a minute), so the worker gets what is left.
+      // The 60s floor keeps a slow prefetch from starving the worker outright.
+      const killMs = Math.max(killMsForKind(kind) - (Date.now() - prefetchStartedAt), 60_000);
       // Set by the killer so the close handler can tell "we timed it out" apart
       // from "the CLI exited on its own" — different failures, different message.
       let killedByTimeout = false;
@@ -700,7 +710,7 @@ async function startRun(req: Request, body: RunBody, jobId: string | null): Prom
         if (killedByTimeout) {
           send({
             type: "error",
-            msg: timeoutMessage(killMs, kind),
+            msg: timeoutMessage(killMsForKind(kind), kind),
           });
           return close();
         }
@@ -760,6 +770,10 @@ async function startRun(req: Request, body: RunBody, jobId: string | null): Prom
                   setting: pageFormat?.setting ?? null,
                   declared: envelope.format,
                   country: envelope.country,
+                  // A reader that could not load the core reports it here, so the
+                  // run can say the profile was never read instead of letting a
+                  // null look like "nothing stated".
+                  coreUnavailable: pageFormat?.coreUnavailable ?? false,
                 });
                 sendWarnings(sheet.warnings);
                 await saveBuiltCv({
