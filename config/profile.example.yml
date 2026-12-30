@@ -289,6 +289,10 @@ cv:
   # upload_copy: true
   # A shorter name for that file and for downloads, instead of full_name:
   # file_name: "Jane Smith"
+  # Tag the CV's portfolio link with the company (?utm_source=cv&utm_campaign=acme),
+  # so your site's analytics show which application a visit came from. The
+  # printed address stays the same; the employer can see the tag in the link.
+  # portfolio_utm: true
 
   # Sections that the AI must never remove, shorten, or paraphrase during CV generation or tailoring.
   # (Enforced programmatically in HTML/PDF pipeline via build-cv-html and generate-pdf; LaTeX pipeline is not covered yet.)

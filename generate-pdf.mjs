@@ -814,19 +814,67 @@ export function readUploadCopySettings(profilePath) {
  * @returns {string}
  */
 export function trackerRoleForReport(reportNum, trackerFile) {
-  if (!reportNum) return '';
+  return trackerRowForReport(reportNum, trackerFile)?.role ?? '';
+}
+
+/** The tracker row whose report link is `reportNum`, or null. */
+function trackerRowForReport(reportNum, trackerFile) {
+  if (!reportNum) return null;
   let lines;
   try {
     lines = readFileSync(trackerFile, 'utf-8').split(/\r?\n/);
   } catch {
-    return '';
+    return null;
   }
   const colmap = resolveColumns(lines);
   for (const line of lines) {
     const row = parseTrackerRow(line, colmap);
-    if (row && linkedReportNumbers(row.report, row.notes).some((n) => Number(n) === Number(reportNum))) return row.role;
+    if (row && linkedReportNumbers(row.report, row.notes).some((n) => Number(n) === Number(reportNum))) return row;
   }
-  return '';
+  return null;
+}
+
+/**
+ * Point a CV's portfolio link at the same page tagged with the company, so the
+ * user's own site analytics show which application a visit came from. Only the
+ * href of the printed link changes, never its text. Opt-in through
+ * `cv.portfolio_utm: true` in config/profile.yml. Exported for tests.
+ *
+ * @param {string} html
+ * @param {string} portfolioUrl - candidate.portfolio_url, with or without a scheme.
+ * @param {string} company
+ * @returns {string}
+ */
+export function tagPortfolioLink(html, portfolioUrl, company) {
+  const campaign = foldDiacritics(String(company ?? '')).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  const site = (url) => {
+    try {
+      return new URL(/^https?:\/\//i.test(url) ? url : `https://${url}`);
+    } catch {
+      return null;
+    }
+  };
+  const own = portfolioUrl ? site(String(portfolioUrl).trim()) : null;
+  if (!own || !campaign) return html;
+  return html.replace(/(<a\b[^>]*\bhref=")(https?:\/\/[^"]+)(")/gi, (whole, before, href, after) => {
+    const url = site(href.replace(/&amp;/g, '&'));
+    if (!url || url.host !== own.host || url.pathname.replace(/\/+$/, '') !== own.pathname.replace(/\/+$/, '') || url.hash) return whole;
+    url.searchParams.set('utm_source', 'cv');
+    url.searchParams.set('utm_campaign', campaign);
+    return before + url.href.replace(/&/g, '&amp;') + after;
+  });
+}
+
+/** tagPortfolioLink with the profile's setting and the tracker's company. */
+function tagPortfolioFor(html, reportNum, profilePath, trackerFile) {
+  let doc;
+  try {
+    doc = loadYaml(readFileSync(profilePath, 'utf-8')) || {};
+  } catch {
+    return html;
+  }
+  if (doc?.cv?.portfolio_utm !== true) return html;
+  return tagPortfolioLink(html, doc?.candidate?.portfolio_url, trackerRowForReport(reportNum, trackerFile)?.company);
 }
 
 /**
@@ -2125,6 +2173,8 @@ async function generatePDF() {
     if (cvMarkdown) await runFactGate(html, basename(inputPath), rawHtml, { strictFactCheck });
     else warnFactGateNotRun();
   }
+
+  if (resolveArtifactKind(kindFlag, outputPath).kind === 'cv') html = tagPortfolioFor(html, reportNum, workspaceProfilePath(), trackerPath);
 
   const result = await renderHtmlToPdf(html, outputPath, {
     format,
