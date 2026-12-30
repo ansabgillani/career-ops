@@ -7,6 +7,8 @@ import os from "node:os";
 import path from "node:path";
 import "../helpers/web-ts-alias-loader.mjs";
 
+// The app finds its scripts one level above the working folder; test-all.mjs starts this from the repo root.
+process.chdir(path.join(import.meta.dirname, "..", ".."));
 const { autoFillApplyNow, fillApplyNow, readApplyNow } = await import("../../src/lib/apply/apply-now.ts");
 
 function workspace(t) {
